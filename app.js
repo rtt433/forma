@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -18,7 +18,7 @@ const LIFT_TYPES = ['upper', 'lower', 'cali', 'full'];
 
 /* Workouts are built from blocks. Block formats:
    primary = one main lift alone · pair = main lift + auxiliary · aux = a few auxiliaries */
-const FMT_LABEL = { skill: 'Skill work — do first, while fresh', primary: 'Primary', pair: 'Primary + auxiliary', aux: 'Auxiliaries' };
+const FMT_LABEL = { skill: 'Skill work (do first)', primary: 'Primary', pair: 'Primary + auxiliary', aux: 'Auxiliaries' };
 const FMT_ORDER = ['skill', 'primary', 'pair', 'aux'];
 const BLOCKS = {
   upper: [{ fmt: 'skill', n: 1 }, { fmt: 'pair' }, { fmt: 'pair' }, { fmt: 'aux', n: 2 }],
@@ -60,9 +60,32 @@ function fresh() {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const d = JSON.parse(raw); d.settings = d.settings || { unit: 'kg' }; d.goals = d.goals || []; return d; }
+    if (raw) return migrate(JSON.parse(raw));
   } catch (e) { console.error(e); }
   return fresh();
+}
+/* Bring older saved data (or an older backup) up to the current exercise bank and goals, keeping the user's edits. */
+function migrate(d) {
+  d.settings = d.settings || { unit: 'kg' }; d.goals = d.goals || []; d.exercises = d.exercises || []; d.sessions = d.sessions || [];
+  const S = window.SEED; const from = d.seedVersion || 1;
+  if (from >= S.seedVersion) return d;
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const have = new Set(d.exercises.map((e) => e.id));
+  S.exercises.forEach((e) => { if (!have.has(e.id)) d.exercises.push(clone(e)); });
+  if (from < 2) {
+    const ex = (id) => d.exercises.find((e) => e.id === id);
+    const seedEx = (id) => S.exercises.find((e) => e.id === id);
+    ['bike_sprints', 'run_sprints'].forEach((id) => { const e = ex(id); if (e) e.dayTypes = [...new Set([...(e.dayTypes || []), ...seedEx(id).dayTypes])]; });
+    const n = ex('norwegian_4x4'); if (n && n.name === 'Norwegian 4x4') { n.name = seedEx('norwegian_4x4').name; n.note = seedEx('norwegian_4x4').note; n.pattern = 'running'; }
+    d.goals = d.goals.filter((g) => g.id !== 'g_skill');
+    const rename = { g_4x4: ['Norwegian 4x4', 'Norwegian 4x4 (run)'], g_sprint: ['Sprints', 'Sprints (any day)'], g_run: ['Running', 'Running (incl. 4x4)'] };
+    d.goals.forEach((g) => { if (rename[g.id] && g.name === rename[g.id][0]) g.name = rename[g.id][1]; });
+    const run = d.goals.find((g) => g.id === 'g_run'); if (run && !run.exIds.includes('norwegian_4x4')) run.exIds.push('norwegian_4x4');
+    const gh = new Set(d.goals.map((g) => g.id));
+    S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
+  }
+  d.seedVersion = S.seedVersion; d.plan = null;
+  return d;
 }
 function save() {
   invalidate();
@@ -380,34 +403,48 @@ function go(hash) { if (location.hash === hash) render(); else location.hash = h
 const badgeFor = (e) => `<span class="badge">${esc(LABEL[e.role] || e.role)}</span>`;
 
 /* ---------------- views ---------------- */
+/* Options for an exercise's dropdown in the builder: same kind of slot, ranked, current choice first. */
+function slotKind(b, it) {
+  if (b.fmt === 'warm') return 'warmup';
+  if (b.pool) return b.pool;
+  if (b.fmt === 'skill') return 'skill';
+  return it.kind === 'primary' ? 'primary' : 'aux';
+}
+function slotOptions(plan, b, it) {
+  const ref = today(); const kind = slotKind(b, it);
+  const others = new Set(planIds(plan).filter((id) => id !== it.exId));
+  let list;
+  if (kind === 'warmup') {
+    list = db.exercises.filter((e) => e.active !== false && ['warmup', 'prehab', 'mobility'].includes(e.role))
+      .map((e) => ({ e, sc: rotationScore(e.id, ref, plan.type), reason: '' })).sort((a, b2) => b2.sc - a.sc);
+  } else {
+    list = candidates(plan, kind, 'any', ref);
+  }
+  list = list.filter((x) => !others.has(x.e.id));
+  if (!list.some((x) => x.e.id === it.exId)) list.unshift({ e: getEx(it.exId), reason: it.reason });
+  return list.slice(0, 80);
+}
+function moveItem(bi, ii, d) {
+  const bl = db.plan.blocks; const b = bl[bi]; const j = ii + d;
+  if (j >= 0 && j < b.items.length) { [b.items[ii], b.items[j]] = [b.items[j], b.items[ii]]; }
+  else {
+    const nb = bi + d; if (nb < 0 || nb >= bl.length) return;
+    // crossing into the neighbouring block: step past its nearest exercise so the order visibly changes
+    const [it] = b.items.splice(ii, 1); const t = bl[nb].items;
+    if (d < 0) t.splice(Math.max(0, t.length - 1), 0, it); else t.splice(Math.min(1, t.length), 0, it);
+    if (!b.items.length && ['extra', 'finisher'].includes(b.fmt)) bl.splice(bi, 1);
+  }
+  save();
+}
+
 function viewToday() {
   const ref = today(); const sug = suggestType();
   const plan = currentPlan();
   const ip = inProgress();
   let h = `<div class="sub">${fmtDate(ref, { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Today</h1>`;
   if (ip) h += `<div class="banner">Workout in progress <a href="#/session/${ip.id}">Continue ›</a></div>`;
-  const lb = db.settings.lastBackup;
-  if (!lb || daysBetween(lb.slice(0, 10), ref) > 14) h += `<div class="card small">💾 ${lb ? `Last backup ${ago(daysBetween(lb.slice(0, 10), ref))}.` : 'No backup yet.'} Your data lives only on this phone — <a href="#/settings">back it up</a>.</div>`;
 
-  // Due (information only — you decide)
-  const goals = db.goals.filter((g) => g.active !== false).map((g) => ({ g, st: goalStatus(g, ref) }));
-  const od = overdueList(ref); const inPlan = new Set(planIds(plan));
-  const addBtn = (id) => (inPlan.has(id) ? '<span class="badge ok">In plan</span>' : `<button class="ibtn" style="color:var(--blue)" data-act="dueadd" data-id="${id}">＋ Add</button>`);
-  h += `<h3>Due</h3><div class="list">`;
-  goals.forEach(({ g, st }) => {
-    const pick = !st.met ? (g.exIds.find((id) => inPlan.has(id)) || g.exIds.slice().sort((a, b) => rotationScore(b, ref) - rotationScore(a, ref))[0]) : null;
-    h += `<div class="row goalrow"><div class="ring ${st.met ? 'ok' : ''}">${st.met ? '✓' : `${st.count}/${st.target}`}</div>
-      <div class="grow"><div class="name">${esc(g.name)}</div><div class="meta">${st.met ? 'Done this week' : 'Not done this week'} · last ${ago(st.days)}</div></div>
-      ${pick ? addBtn(pick) : ''}</div>`;
-  });
-  od.forEach(({ e, ds }) => {
-    h += `<div class="row"><div class="ring" style="width:30px;text-align:center">⏰</div>
-      <div class="grow" data-act="openex" data-id="${e.id}"><div class="name">${esc(e.name)}</div><div class="meta">${ds} days since last · target every ${e.remindDays} d</div></div>${addBtn(e.id)}</div>`;
-  });
-  if (!goals.length && !od.length) h += `<div class="row muted">Nothing due 🎉</div>`;
-  h += `</div>`;
-
-  // Build your day
+  // ---- Build today's workout (first) ----
   h += `<h3>Build today's workout</h3><div class="seg">${DAY_TYPES.map((t) =>
     `<button data-act="type" data-type="${t}" class="${t === plan.type ? 'on' : ''}">${SEG_LABEL[t]}${t === sug.type ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>`;
   if (sug.why) h += `<div class="sub" style="margin:0 4px 6px">● Suggested: <b>${LABEL[sug.type]}</b>. ${esc(sug.why)}</div>`;
@@ -424,6 +461,7 @@ function viewToday() {
     h += `<div class="sub" style="margin:6px 4px 2px">Avoid today (sore or injured):</div><div class="chips">${pats.map((p) =>
       `<button class="chip ${(plan.avoid || []).includes(p) ? 'on' : ''}" data-act="avoid" data-p="${esc(p)}">${(plan.avoid || []).includes(p) ? '✕ ' : ''}${esc(p)}</button>`).join('')}</div>`;
   }
+  h += `<div class="sub" style="margin:8px 4px 0">Tap an exercise name to pick a different one. ↑↓ reorders, ✕ removes it for today.</div>`;
 
   let letter = 0;
   plan.blocks.forEach((b, bi) => {
@@ -431,29 +469,55 @@ function viewToday() {
     const L = isLift || b.fmt === 'finisher' ? String.fromCharCode(65 + letter++) : '';
     const title = b.fmt === 'warm' ? 'Warm-up' : b.fmt === 'finisher' ? `${L} · ${b.label}` : b.fmt === 'extra' ? 'Added' : `${L} · ${b.label || FMT_LABEL[b.fmt]}`;
     h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">${esc(title)}</h3>
-      ${isLift && !b.pool ? `<button class="link small" data-act="fmt" data-bi="${bi}">Format: ${FMT_LABEL[b.fmt]} ⇄</button>` : ''}</div><div class="list">`;
+      ${isLift && !b.pool ? `<button class="link small" data-act="fmt" data-bi="${bi}">Change format ⇄</button>` : ''}</div><div class="list">`;
     if (!b.items.length) h += `<div class="row muted small">No matching exercises — change focus or avoid list, or add one.</div>`;
     b.items.forEach((it, ii) => {
       const e = getEx(it.exId);
-      const tag = b.fmt === 'warm' ? '' : `<span class="badge ${it.kind === 'primary' ? 'accent' : ''}">${L}${ii + 1} · ${it.kind === 'primary' ? 'Primary' : LABEL[e.role] || 'Aux'}</span> `;
-      h += `<div class="row"><div class="grow" data-act="openex" data-id="${e.id}">
-        <div class="name">${esc(e.name)}</div>
-        <div class="meta">${tag}${esc(lastLine(e.id))}</div>
+      const kindLabel = b.fmt === 'warm' ? 'Warm-up' : it.kind === 'primary' ? 'Primary' : b.fmt === 'skill' ? 'Skill' : 'Auxiliary';
+      const tag = `<span class="badge ${it.kind === 'primary' ? 'accent' : ''}">${L ? `${L}${ii + 1} · ` : ''}${kindLabel}</span> `;
+      const opts = slotOptions(plan, b, it).map((x) => {
+        const ds = daysSince(x.e.id, ref);
+        return `<option value="${x.e.id}" ${x.e.id === it.exId ? 'selected' : ''}>${esc(x.e.name)} · ${ago(ds)}${x.reason ? ' ★' : ''}</option>`;
+      }).join('') + `<option value="__more">More exercises…</option>`;
+      h += `<div class="row"><div class="grow">
+        <div class="selwrap"><div class="name">${esc(e.name)} <span class="caret">▾</span></div><select class="exsel" data-sel="pick" data-bi="${bi}" data-ii="${ii}" aria-label="Choose exercise">${opts}</select></div>
+        <div class="meta" data-act="openex" data-id="${e.id}">${tag}${esc(lastLine(e.id))} ›</div>
         ${it.reason ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
-        ${b.fmt !== 'warm' && b.fmt !== 'extra' ? `<button class="ibtn" data-act="swap" data-bi="${bi}" data-ii="${ii}" aria-label="Swap">⇄</button>` : ''}
+        <div class="mv"><button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="-1" aria-label="Move up">↑</button>
+        <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div>
         <button class="ibtn" data-act="rm" data-bi="${bi}" data-ii="${ii}" aria-label="Not today">✕</button></div>`;
     });
     h += `</div>`;
   });
   h += `<button class="link" data-act="addplan">＋ Add exercise</button>`;
-  h += `<div class="sub" style="margin:0 4px">⇄ swaps for another option that hasn't been done recently. ✕ removes it for today.</div>`;
   h += `<button class="btn" data-act="start">Start workout</button>`;
   const lastSame = [...db.sessions].filter((s) => s.type === plan.type && !s.inProgress).sort((a, b) => b.date.localeCompare(a.date))[0];
   if (lastSame) h += `<button class="btn sec" data-act="repeat" data-sid="${lastSame.id}">Repeat last ${LABEL[plan.type].toLowerCase()} day (${fmtDate(lastSame.date, { day: 'numeric', month: 'short' })})</button>`;
   h += `<button class="btn sec" data-act="rebuild">Reset suggestions</button>`;
   h += `<button class="btn sec" data-act="blank">Start empty workout</button>`;
+
+  // ---- Due this week (below) ----
+  const goals = db.goals.filter((g) => g.active !== false).map((g) => ({ g, st: goalStatus(g, ref) }));
+  const od = overdueList(ref); const inPlan = new Set(planIds(plan));
+  const addBtn = (id) => (inPlan.has(id) ? '<span class="badge ok">In plan</span>' : `<button class="ibtn" style="color:var(--blue)" data-act="dueadd" data-id="${id}">＋ Add</button>`);
+  h += `<h3>Due this week</h3><div class="list">`;
+  goals.forEach(({ g, st }) => {
+    const pick = !st.met ? (g.exIds.find((id) => inPlan.has(id)) || g.exIds.slice().sort((a, b) => rotationScore(b, ref) - rotationScore(a, ref))[0]) : null;
+    h += `<div class="row goalrow"><div class="ring ${st.met ? 'ok' : ''}">${st.met ? '✓' : `${st.count}/${st.target}`}</div>
+      <div class="grow"><div class="name">${esc(g.name)}</div><div class="meta">${st.met ? 'Done this week' : 'Not done this week'} · last ${ago(st.days)}</div></div>
+      ${pick ? addBtn(pick) : ''}</div>`;
+  });
+  od.forEach(({ e, ds }) => {
+    h += `<div class="row"><div class="ring" style="width:30px;text-align:center">⏰</div>
+      <div class="grow" data-act="openex" data-id="${e.id}"><div class="name">${esc(e.name)}</div><div class="meta">${ds} days since last · target every ${e.remindDays} d</div></div>${addBtn(e.id)}</div>`;
+  });
+  if (!goals.length && !od.length) h += `<div class="row muted">Nothing due 🎉</div>`;
+  h += `</div>`;
+  const lb = db.settings.lastBackup;
+  if (!lb || daysBetween(lb.slice(0, 10), ref) > 14) h += `<div class="card small">💾 ${lb ? `Last backup ${ago(daysBetween(lb.slice(0, 10), ref))}.` : 'No backup yet.'} Your data lives only on this phone — <a href="#/settings">back it up</a>.</div>`;
   return h;
 }
+
 function viewSession(id) {
   const s = getSession(id); if (!s) return `<div class="empty">Workout not found.</div>`;
   let h = `<div class="top-actions"><a href="#/${s.inProgress ? 'today' : 'history'}">‹ Back</a>
@@ -745,7 +809,8 @@ document.addEventListener('click', async (ev) => {
       save(); rerenderKeepScroll(); break;
     }
     case 'openex': go('#/exercise/' + t.dataset.id); break;
-    case 'dueadd': addToPlan(t.dataset.id); rerenderKeepScroll(); break;
+    case 'dueadd': addToPlan(t.dataset.id); rerenderKeepScroll(); toast("Added to today's workout"); break;
+    case 'pmv': moveItem(Number(t.dataset.bi), Number(t.dataset.ii), Number(t.dataset.d)); rerenderKeepScroll(); break;
     case 'addplan': openPicker((id) => { addToPlan(id); rerenderKeepScroll(); }); break;
     case 'start': {
       if (inProgress() && !confirm('A workout is already in progress. Start a new one anyway?')) return;
@@ -832,8 +897,18 @@ document.addEventListener('input', (ev) => {
   } else return;
   clearTimeout(saveTimer); saveTimer = setTimeout(save, 300);
 });
+function setPlanItem(bi, ii, id) {
+  const it = db.plan.blocks[bi].items[ii];
+  it.exId = id; it.reason = dueMap(db.plan.type, today())[id] || '';
+  db.plan.skip = (db.plan.skip || []).filter((x) => x !== id); save();
+}
 document.addEventListener('change', (ev) => {
   const t = ev.target; const s = currentSession();
+  if (t.dataset.sel === 'pick') {
+    const bi = Number(t.dataset.bi), ii = Number(t.dataset.ii);
+    if (t.value === '__more') { openPicker((id) => { setPlanItem(bi, ii, id); rerenderKeepScroll(); }); rerenderKeepScroll(); return; }
+    setPlanItem(bi, ii, t.value); rerenderKeepScroll(); return;
+  }
   if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); return; }
   if (t.dataset.sf === 'type' && s) { s.type = t.value; save(); return; }
   if (t.dataset.sf === 'date' && s) { s.date = t.value || s.date; save(); return; }
@@ -872,7 +947,7 @@ function importData(file) {
       const j = JSON.parse(r.result); const d = j.data || j;
       if (!Array.isArray(d.exercises) || !Array.isArray(d.sessions)) throw new Error('bad file');
       if (!confirm(`Restore backup with ${d.sessions.length} workouts? This replaces the data on this phone.`)) return;
-      db = d; db.settings = db.settings || { unit: 'kg' }; db.goals = db.goals || []; save(); toast('Backup restored'); go('#/today');
+      db = migrate(d); save(); toast('Backup restored'); go('#/today');
     } catch (e) { toast('That file is not a Forma backup'); }
   };
   r.readAsText(file);

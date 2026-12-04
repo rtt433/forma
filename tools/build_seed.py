@@ -13,7 +13,8 @@ GAP_CYCLE = [1, 2, 1, 3]          # ~4 sessions / week, upper+lower pairs
 
 DEFAULT_DAYS = {"upper": ["upper"], "lower": ["lower"], "core": ["upper", "lower"],
                 "cardio": ["cardio"], "mobility": ["light"]}
-EXTRA_DAYS = {"bike_sprints": ["upper", "lower"], "run_sprints": ["upper", "lower"],
+ALL_DAYS = ["upper", "lower", "cali", "full", "cardio", "light"]
+EXTRA_DAYS = {"bike_sprints": ALL_DAYS, "run_sprints": ALL_DAYS,
               "double_unders": ["lower"], "sled_push": ["lower"], "squat_hold": ["lower", "upper"],
               "wgs": ["upper", "lower"], "thoracic_stretch": ["upper"], "hip_90_90": ["lower"],
               "calf_stretch": ["lower"], "hip_flexor_stretch": ["lower"], "farmers_carry": ["cardio"],
@@ -146,11 +147,11 @@ def main():
     sessions = build_sessions(ids)
     goals = [dict(g, active=True) for g in GOALS]
     no_history = "--no-history" in sys.argv
-    seed = {"seedVersion": 1, "exercises": exercises, "sessions": [] if no_history else sessions, "goals": goals}
+    seed = {"seedVersion": 2, "exercises": exercises, "sessions": [] if no_history else sessions, "goals": goals}
     # Always also write a one-time "starting data" backup file (app → More → Restore from backup)
     dist = HERE.parent / "dist"; dist.mkdir(exist_ok=True)
     start = {"app": "forma", "exportedAt": "2026-12-04T00:00:00Z",
-             "data": {"seedVersion": 1, "exercises": exercises, "sessions": sessions, "goals": goals,
+             "data": {"seedVersion": 2, "exercises": exercises, "sessions": sessions, "goals": goals,
                       "settings": {"unit": "kg", "lastBackup": None}, "plan": None}}
     (dist / "forma-starting-data.json").write_text(json.dumps(start, ensure_ascii=False), encoding="utf-8")
     out = HERE.parent / "seed.js"

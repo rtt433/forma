@@ -130,3 +130,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); }
 .top-actions { display: flex; justify-content: space-between; align-items: center; min-height: 36px; }
 #sheet[hidden], #toast[hidden] { display: none !important; }
 a.row { color: inherit; }
+/* Exercise dropdown in the builder: the name is shown, an invisible native select sits on top of it */
+.selwrap { position: relative; }
+.selwrap .name { font-weight: 600; padding-right: 4px; }
+.selwrap .caret { color: var(--accent); font-size: 13px; }
+.exsel { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; -webkit-appearance: none; appearance: none; }
+.mv { display: flex; flex-direction: column; }
+.mv .ibtn { padding: 0 6px; font-size: 15px; line-height: 20px; min-width: 30px; }
+.row .meta[data-act] { cursor: pointer; }

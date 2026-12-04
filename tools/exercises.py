@@ -28,6 +28,8 @@ EXERCISES = [
     ("hs_pushups", "Handstand Push-ups", "", U, "skill", "vertical push", "reps", None, [], ""),
     ("handstand", "Handstand Hold", "Stanie na rękach", U, "skill", "handstand", "sec", None, [], ""),
     ("floor_press_to_hs", "Floor Press to Handstand", "", U, "skill", "handstand", "reps", None, [], ""),
+    ("handstand_press", "Handstand Press (press to handstand)", "Wejście do stania na rękach siłowo", U, "skill", "handstand", "reps", None, [], ""),
+    ("handstand_walk", "Handstand Walking", "Chodzenie na rękach", U, "skill", "handstand", "reps", None, [], "Reps = steps (or metres)."),
     ("tuck_planche", "Tuck Planche (floor-assisted / raises)", "Tuck planche z pomocą podłogi", U, "skill", "planche", "reps", None, [], ""),
     ("planche_leans", "Planche Leans", "", U, "skill", "planche", "sec", None, [], ""),
     ("pseudo_wrist_pushups", "Pseudo Wrist Push-ups", "", U, "skill", "planche", "reps", None, [], ""),
@@ -147,10 +149,10 @@ EXERCISES = [
     ("banded_weight_walk", "Banded Weight Walks", "Chodzenie z taśmą", C, "auxiliary", "carry", "reps", None, [], ""),
 
     # ---------------- CARDIO ----------------
-    ("norwegian_4x4", "Norwegian 4x4", "", K, "conditioning", "intervals", "done", None, [], "4 × 4 min hard, 3 min easy."),
+    ("norwegian_4x4", "Norwegian 4x4 (run)", "", K, "conditioning", "running", "done", None, [], "Running: 4 × 4 min hard, 3 min easy. Counts toward the running goal."),
     ("bike_sprints", "Assault Bike Sprints", "Sprinty na rowerze", K, "conditioning", "sprint", "rounds", None, [], "20 s on / 1 min rest."),
     ("run_sprints", "Sprints (running)", "Sprinty", K, "conditioning", "sprint", "rounds", None, [], "20 s on / 1 min rest."),
-    ("run", "Run", "Bieg", K, "conditioning", "endurance", "done", None, [], ""),
+    ("run", "Run", "Bieg", K, "conditioning", "running", "done", None, [], ""),
     ("incline_walk", "Incline Walk", "Chodzenie pod górę", K, "conditioning", "gait", "done", None, [], ""),
     ("sled_push", "Sled Push / Pull Intervals", "Pchanie sań", K, "conditioning", "gait", "rounds", None, [], "Forward + backward, 1 min rest."),
     ("double_unders", "Double-unders", "", K, "conditioning", "jump", "reps", None, [], ""),
@@ -181,18 +183,20 @@ CALI = {
     "pike_pushups", "elevated_pike_press", "hs_pushups", "handstand", "floor_press_to_hs", "tuck_planche",
     "planche_leans", "pseudo_wrist_pushups", "crow_pose", "skin_the_cat", "knees_to_elbows", "toes_to_bar", "l_hang",
     "l_sit_to_fl", "pike_floats", "dragon_lowers", "weighted_hollow", "front_plank", "high_plank", "plank_pushups",
-    "side_plank_lift", "pistol_squat", "nordics", "wrist_prep",
+    "side_plank_lift", "pistol_squat", "nordics", "wrist_prep", "handstand_press", "handstand_walk",
 }
 
 GOALS = [
-    {"id": "g_4x4", "name": "Norwegian 4x4", "target": 1, "exIds": ["norwegian_4x4"]},
-    {"id": "g_sprint", "name": "Sprints", "target": 1, "exIds": ["bike_sprints", "run_sprints"]},
+    {"id": "g_4x4", "name": "Norwegian 4x4 (run)", "target": 1, "exIds": ["norwegian_4x4"]},
+    {"id": "g_sprint", "name": "Sprints (any day)", "target": 1, "exIds": ["bike_sprints", "run_sprints"]},
     {"id": "g_jump", "name": "Jumps", "target": 1, "exIds": ["box_jumps", "pogo_jumps", "double_unders"]},
     {"id": "g_deep", "name": "Pistol or ATG squats", "target": 1, "exIds": ["pistol_squat", "atg_split_squat"]},
     {"id": "g_wpull", "name": "Weighted pull-ups / chin-ups", "target": 1, "exIds": ["pullups", "chinups"]},
-    {"id": "g_run", "name": "Running", "target": 1, "exIds": ["run"]},
-    {"id": "g_skill", "name": "Calisthenics skill work", "target": 2, "exIds": [
-        "muscle_ups", "muscle_up_negatives", "high_pullups", "handstand", "hs_pushups", "floor_press_to_hs", "tuck_planche",
-        "planche_leans", "front_lever", "front_lever_rows", "l_hang", "l_sit_to_fl", "skin_the_cat", "ring_transitions",
-        "one_arm_hang", "pike_floats", "dragon_lowers", "crow_pose", "pike_pushups", "elevated_pike_press"]},
+    {"id": "g_run", "name": "Running (incl. 4x4)", "target": 1, "exIds": ["run", "norwegian_4x4"]},
+    # Calisthenics skills, one goal per skill
+    {"id": "g_tuck", "name": "Tuck planche", "target": 1, "exIds": ["tuck_planche", "planche_leans", "pseudo_wrist_pushups"]},
+    {"id": "g_fl", "name": "Front lever", "target": 1, "exIds": ["front_lever", "front_lever_rows", "l_sit_to_fl"]},
+    {"id": "g_mu", "name": "Muscle-up", "target": 1, "exIds": ["muscle_ups", "muscle_up_negatives", "high_pullups"]},
+    {"id": "g_hsw", "name": "Handstand walking", "target": 1, "exIds": ["handstand_walk"]},
+    {"id": "g_hsp", "name": "Handstand press", "target": 1, "exIds": ["handstand_press", "floor_press_to_hs"]},
 ]
