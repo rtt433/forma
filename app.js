@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -437,14 +437,45 @@ function moveItem(bi, ii, d) {
   save();
 }
 
+/* Recent workouts on Today: last 3 (or 5) finished sessions with each exercise's top set */
+let recentShowAll = false;
+function entryBrief(en) {
+  const ex = getEx(en.exId); const t = topWeight(en); let s = '';
+  if (t) s = fmtSet(t.s, ex.metric);
+  else {
+    const r = Math.max(0, ...(en.sets || []).map((x) => Number(x.r) || 0));
+    if (r) s = ex.metric === 'sec' ? `${r}s` : ex.metric === 'rounds' ? `${r} rounds` : `×${r}`;
+  }
+  return `${esc(ex.name)}${s ? ` <b>${esc(s)}</b>` : ''}`;
+}
+function viewRecent(ref) {
+  const done = db.sessions.filter((s) => !s.inProgress && s.date <= ref).sort((a, b) => b.date.localeCompare(a.date));
+  let h = `<div class="top-actions"><h3 style="margin:18px 4px 6px">Recent workouts</h3>${done.length ? '<a class="small" href="#/history">See all ›</a>' : ''}</div>`;
+  if (!done.length) return h + `<div class="card small muted">No workouts yet. Log one, or load your history in More → Restore from backup.</div>`;
+  h += `<div class="list">`;
+  done.slice(0, recentShowAll ? 5 : 3).forEach((s) => {
+    const logged = s.entries.filter((e) => entryHasData(e));
+    const work = logged.filter((e) => !['warmup', 'prehab', 'mobility'].includes(getEx(e.exId).role));
+    const main = work.length ? work : logged;
+    const brief = main.slice(0, 4).map(entryBrief).join(' · ') + (main.length > 4 ? ` · +${main.length - 4} more` : '');
+    h += `<a class="row tap" href="#/session/${s.id}"><div class="grow">
+      <div class="name">${fmtDate(s.date)} · ${LABEL[s.type] || s.type} <span class="muted small">· ${ago(daysBetween(s.date, ref))}</span></div>
+      <div class="meta">${brief || 'No exercises logged'}</div></div><span class="chev">›</span></a>`;
+  });
+  h += `</div>`;
+  if (done.length > 3) h += `<button class="link small" data-act="recentmore">${recentShowAll ? 'Show fewer' : 'Show last 5'}</button>`;
+  return h;
+}
+
 function viewToday() {
   const ref = today(); const sug = suggestType();
   const plan = currentPlan();
   const ip = inProgress();
   let h = `<div class="sub">${fmtDate(ref, { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Today</h1>`;
   if (ip) h += `<div class="banner">Workout in progress <a href="#/session/${ip.id}">Continue ›</a></div>`;
+  h += viewRecent(ref);
 
-  // ---- Build today's workout (first) ----
+  // ---- Build today's workout ----
   h += `<h3>Build today's workout</h3><div class="seg">${DAY_TYPES.map((t) =>
     `<button data-act="type" data-type="${t}" class="${t === plan.type ? 'on' : ''}">${SEG_LABEL[t]}${t === sug.type ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>`;
   if (sug.why) h += `<div class="sub" style="margin:0 4px 6px">● Suggested: <b>${LABEL[sug.type]}</b>. ${esc(sug.why)}</div>`;
@@ -810,6 +841,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'openex': go('#/exercise/' + t.dataset.id); break;
     case 'dueadd': addToPlan(t.dataset.id); rerenderKeepScroll(); toast("Added to today's workout"); break;
+    case 'recentmore': recentShowAll = !recentShowAll; rerenderKeepScroll(); break;
     case 'pmv': moveItem(Number(t.dataset.bi), Number(t.dataset.ii), Number(t.dataset.d)); rerenderKeepScroll(); break;
     case 'addplan': openPicker((id) => { addToPlan(id); rerenderKeepScroll(); }); break;
     case 'start': {
