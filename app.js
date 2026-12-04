@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -112,7 +112,8 @@ function ago(n) { if (n == null) return 'never'; if (n <= 0) return 'today'; if 
 function invalidate() { _idx = null; _ex = null; }
 function exMap() { if (!_ex) { _ex = {}; db.exercises.forEach((e) => { _ex[e.id] = e; }); } return _ex; }
 const getEx = (id) => exMap()[id] || { id, name: id, region: 'core', role: 'auxiliary', metric: 'reps', dayTypes: [], warmupFor: [] };
-function entryHasData(e) { return (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
+function entryHasData(e) { return !!e.done || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
+const isEasyWork = (ex) => ['warmup', 'prehab', 'mobility'].includes(ex.role); // can be ticked off without logging sets
 /* history per exercise, newest first: [{date, sid, e}] */
 function idx() {
   if (_idx) return _idx;
@@ -162,7 +163,7 @@ function fmtSet(s, metric) {
 }
 function fmtEntry(e, metric) {
   const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== ''));
-  if (!sets.length) return e.raw || '';
+  if (!sets.length) return e.raw || (e.done ? '✓ done' : '');
   const parts = []; let prev = null, count = 0;
   const flush = () => { if (prev != null) parts.push(count > 1 ? `${prev} (×${count})` : prev); };
   sets.forEach((s) => { const f = fmtSet(s, metric); if (f === prev) count++; else { flush(); prev = f; count = 1; } });
@@ -703,6 +704,8 @@ function viewSession(id) {
     <div class="list"><div class="field"><label>Date</label><input type="date" data-sf="date" value="${s.date}"></div>
     <div class="field"><label>Type</label><select data-sf="type">${DAY_TYPES.map((t) => `<option value="${t}" ${t === s.type ? 'selected' : ''}>${LABEL[t]}</option>`).join('')}</select></div>
     <div class="field"><label>Notes</label><input data-sf="notes" value="${esc(s.notes)}" placeholder="How did it feel?"></div></div>`;
+  const warmOpen = s.entries.filter((en) => getEx(en.exId).role === 'warmup' && !entryHasData(en)).length;
+  if (warmOpen) h += `<button class="btn sec" data-act="warmdone">✓ Mark all warm-ups done (${warmOpen})</button>`;
   s.entries.forEach((en, ei) => {
     const ex = getEx(en.exId); const last = hist(en.exId).find((x) => x.sid !== s.id);
     h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${en.block ? `<span class="badge accent">${esc(en.block)}</span> ` : ''}<b>${esc(ex.name)}</b>
@@ -710,6 +713,9 @@ function viewSession(id) {
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
       <button class="ibtn" data-act="rmentry" data-ei="${ei}" aria-label="Remove">✕</button></div>`;
+    if (ex.metric !== 'done' && isEasyWork(ex)) {
+      h += `<label class="check"><input type="checkbox" data-act="edone" data-ei="${ei}" ${en.done ? 'checked' : ''}> Done</label>`;
+    }
     if (ex.metric === 'done') {
       const done = (en.sets[0] || {}).done;
       h += `<label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>`;
@@ -1071,6 +1077,11 @@ document.addEventListener('click', async (ev) => {
     case 'mv': { const d = Number(t.dataset.d); const j = ei + d; if (j < 0 || j >= s.entries.length) return; const [x] = s.entries.splice(ei, 1); s.entries.splice(j, 0, x); save(); rerenderKeepScroll(); break; }
     case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
+    case 'warmdone': {
+      s.entries.forEach((en) => { const ex = getEx(en.exId); if (ex.role !== 'warmup' || entryHasData(en)) return;
+        if (ex.metric === 'done') en.sets = [{ done: true }]; else en.done = true; });
+      save(); rerenderKeepScroll(); toast('Warm-ups done'); break;
+    }
     case 'addnext': s.entries.push({ exId: t.dataset.id, sets: [], note: '' }); save(); rerenderKeepScroll(); toast(`Added ${getEx(t.dataset.id).name}`); break;
     case 'finish': {
       s.entries = s.entries.filter((e) => entryHasData(e) || e.note); s.inProgress = false; save();
@@ -1143,7 +1154,8 @@ document.addEventListener('change', (ev) => {
     if (t.value === '__more') { openPicker((id) => { setPlanItem(bi, ii, id); rerenderKeepScroll(); }, { type: db.plan.type, exclude: planIds(db.plan) }); rerenderKeepScroll(); return; }
     setPlanItem(bi, ii, t.value); rerenderKeepScroll(); return;
   }
-  if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); return; }
+  if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); rerenderKeepScroll(); return; }
+  if (t.dataset.act === 'edone' && s) { s.entries[Number(t.dataset.ei)].done = t.checked; save(); rerenderKeepScroll(); return; }
   if (t.dataset.sf === 'type' && s) { s.type = t.value; save(); return; }
   if (t.dataset.sf === 'date' && s) { s.date = t.value || s.date; save(); return; }
   if (t.id === 'importfile' && t.files[0]) importData(t.files[0]);
