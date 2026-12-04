@@ -1,0 +1,881 @@
+'use strict';
+/* Forma — personal training log. All data lives on this device (localStorage). */
+
+const KEY = 'forma.v1';
+let _idx = null, _ex = null; // caches (see indexes)
+const APP_VERSION = '1.0';
+const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
+const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
+const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
+const ROLES = ['warmup', 'primary', 'auxiliary', 'skill', 'power', 'prehab', 'conditioning', 'mobility'];
+const METRICS = { reps: 'Reps', sec: 'Seconds', rounds: 'Rounds', done: 'Done ✓' };
+const LABEL = {
+  upper: 'Upper', lower: 'Lower', cali: 'Calisthenics', full: 'Full body', cardio: 'Cardio', light: 'Light',
+  core: 'Core', mobility: 'Mobility', warmup: 'Warm-up', primary: 'Primary', auxiliary: 'Auxiliary',
+  skill: 'Skill', power: 'Power', prehab: 'Prehab', conditioning: 'Conditioning'
+};
+const LIFT_TYPES = ['upper', 'lower', 'cali', 'full'];
+
+/* Workouts are built from blocks. Block formats:
+   primary = one main lift alone · pair = main lift + auxiliary · aux = a few auxiliaries */
+const FMT_LABEL = { skill: 'Skill work — do first, while fresh', primary: 'Primary', pair: 'Primary + auxiliary', aux: 'Auxiliaries' };
+const FMT_ORDER = ['skill', 'primary', 'pair', 'aux'];
+const BLOCKS = {
+  upper: [{ fmt: 'skill', n: 1 }, { fmt: 'pair' }, { fmt: 'pair' }, { fmt: 'aux', n: 2 }],
+  lower: [{ fmt: 'primary' }, { fmt: 'pair' }, { fmt: 'aux', n: 3 }],
+  cali: [{ fmt: 'skill', n: 2 }, { fmt: 'pair' }, { fmt: 'pair' }, { fmt: 'aux', n: 2 }],
+  full: [{ fmt: 'skill', n: 1 }, { fmt: 'pair' }, { fmt: 'pair' }, { fmt: 'aux', n: 2 }],
+  cardio: [{ fmt: 'aux', n: 1, pool: 'conditioning', label: 'Conditioning' }, { fmt: 'aux', n: 2, pool: 'coremob', label: 'Core & mobility' }],
+  light: [{ fmt: 'aux', n: 4, pool: 'mobility', label: 'Mobility' }, { fmt: 'aux', n: 1, pool: 'core', label: 'Core' }]
+};
+/* Focus within a day: push/pull for upper, knee/hip-dominant for lower */
+const FOCUS = { upper: ['both', 'push', 'pull'], cali: ['both', 'push', 'pull'], lower: ['both', 'knee', 'hip'] };
+const FOCUS_LABEL = { both: 'Both', push: 'Push', pull: 'Pull', knee: 'Squat / lunge', hip: 'Hinge' };
+const PUSH_P = ['horizontal push', 'vertical push', 'dip', 'planche', 'handstand'];
+const PULL_P = ['horizontal pull', 'vertical pull', 'front lever', 'grip', 'rings', 'olympic'];
+const KNEE_P = ['squat', 'lunge', 'jump', 'lower leg'];
+const HIP_P = ['hinge', 'knee flexion', 'hip stability'];
+function sideOf(e) {
+  const p = e.pattern || '';
+  if (e.region === 'upper') {
+    if (PUSH_P.includes(p)) return 'push';
+    if (PULL_P.includes(p)) return 'pull';
+    if (p === 'arms') return /tricep/i.test(e.name) ? 'push' : 'pull';
+  }
+  if (e.region === 'lower') {
+    if (KNEE_P.includes(p)) return 'knee';
+    if (HIP_P.includes(p)) return 'hip';
+  }
+  return 'other';
+}
+const OPP = { push: 'pull', pull: 'push', knee: 'hip', hip: 'knee' };
+
+/* ---------------- storage ---------------- */
+let db = load();
+function fresh() {
+  const s = JSON.parse(JSON.stringify(window.SEED));
+  return { seedVersion: s.seedVersion, exercises: s.exercises, sessions: s.sessions, goals: s.goals,
+    settings: { unit: 'kg', lastBackup: null }, plan: null };
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) { const d = JSON.parse(raw); d.settings = d.settings || { unit: 'kg' }; d.goals = d.goals || []; return d; }
+  } catch (e) { console.error(e); }
+  return fresh();
+}
+function save() {
+  invalidate();
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch (e) { toast('Could not save — storage is full'); }
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if (!localStorage.getItem(KEY)) save();
+
+/* ---------------- dates ---------------- */
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => isoDate(new Date());
+const parseD = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const daysBetween = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
+function weekStart(s) { const d = parseD(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDate(d); }
+const fmtDate = (s, o) => parseD(s).toLocaleDateString('en-GB', o || { weekday: 'short', day: 'numeric', month: 'short' });
+function ago(n) { if (n == null) return 'never'; if (n <= 0) return 'today'; if (n === 1) return 'yesterday'; return `${n} d ago`; }
+
+/* ---------------- indexes ---------------- */
+
+function invalidate() { _idx = null; _ex = null; }
+function exMap() { if (!_ex) { _ex = {}; db.exercises.forEach((e) => { _ex[e.id] = e; }); } return _ex; }
+const getEx = (id) => exMap()[id] || { id, name: id, region: 'core', role: 'auxiliary', metric: 'reps', dayTypes: [], warmupFor: [] };
+function entryHasData(e) { return (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
+/* history per exercise, newest first: [{date, sid, e}] */
+function idx() {
+  if (_idx) return _idx;
+  const m = {};
+  [...db.sessions].sort((a, b) => b.date.localeCompare(a.date)).forEach((s) => s.entries.forEach((e) => {
+    if (entryHasData(e)) (m[e.exId] = m[e.exId] || []).push({ date: s.date, sid: s.id, e, s });
+  }));
+  return (_idx = m);
+}
+const hist = (id) => idx()[id] || [];
+function daysSince(id, ref) { const h = hist(id); return h.length ? daysBetween(h[0].date, ref || today()) : null; }
+
+/* Suggestion score = how much of a staple it is for this day type + how overdue it is vs its usual gap.
+   Staples (done in most recent sessions of this type) rank high; long-neglected exercises get a boost. */
+let SCORE_W = { staple: 0.8, overdue: 0.2 }; // tuned by backtest against the workout log
+function rotationScore(id, ref, type) {
+  const h = hist(id); if (!h.length) return -1;
+  const ds = daysBetween(h[0].date, ref);
+  let staple = 0;
+  if (type) {
+    const recentOfType = [...db.sessions].filter((s) => s.type === type && s.date < ref && !s.inProgress)
+      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+    if (recentOfType.length) staple = recentOfType.filter((s) => s.entries.some((e) => e.exId === id && entryHasData(e))).length / recentOfType.length;
+  }
+  const recent = h.filter((x) => daysBetween(x.date, ref) <= 90);
+  let overdue;
+  if (recent.length >= 2) {
+    const gaps = []; for (let i = 0; i < recent.length - 1; i++) gaps.push(daysBetween(recent[i + 1].date, recent[i].date));
+    const avg = Math.max(2, gaps.reduce((a, b) => a + b, 0) / gaps.length);
+    overdue = Math.min(ds / avg, 2) / 2;
+  } else overdue = Math.min(ds, 60) / 60 * 0.5;
+  return SCORE_W.staple * staple + SCORE_W.overdue * overdue;
+}
+
+/* ---------------- formatting ---------------- */
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toKg = (w, u) => (u === 'lb' ? w * 0.45359237 : w);
+function convert(w, u, to) { if (w == null || !u || u === to) return w; return to === 'lb' ? w / 0.45359237 : toKg(w, u); }
+const round1 = (x) => Math.round(x * 10) / 10;
+function fmtSet(s, metric) {
+  if (s.done) return '✓';
+  const r = s.r == null || s.r === '' ? '' : (metric === 'sec' ? `${s.r}s` : `${s.r}`);
+  const hasW = s.w != null && s.w !== '' && Number(s.w) > 0;
+  if (metric === 'rounds' && !hasW) return `${s.r} rounds`;
+  if (hasW) return `${s.w}${s.u ? ' ' + s.u : ''}${r ? ' × ' + r : ''}`;
+  return r || '—';
+}
+function fmtEntry(e, metric) {
+  const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== ''));
+  if (!sets.length) return e.raw || '';
+  const parts = []; let prev = null, count = 0;
+  const flush = () => { if (prev != null) parts.push(count > 1 ? `${prev} (×${count})` : prev); };
+  sets.forEach((s) => { const f = fmtSet(s, metric); if (f === prev) count++; else { flush(); prev = f; count = 1; } });
+  flush();
+  return parts.join(', ');
+}
+function topWeight(e) {
+  let best = null;
+  (e.sets || []).forEach((s) => { const w = Number(s.w); if (w > 0) { const kg = toKg(w, s.u || db.settings.unit); if (!best || kg > best.kg) best = { kg, s }; } });
+  return best;
+}
+function lastLine(id) {
+  const h = hist(id); if (!h.length) return 'Never logged';
+  const ex = getEx(id);
+  return `Last: ${fmtEntry(h[0].e, ex.metric)} · ${ago(daysBetween(h[0].date, today()))}`;
+}
+
+/* ---------------- goals & reminders ---------------- */
+function goalStatus(g, ref) {
+  ref = ref || today(); const ws = weekStart(ref); const dates = new Set(); let last = null;
+  db.sessions.forEach((s) => {
+    if (!s.entries.some((e) => g.exIds.includes(e.exId) && entryHasData(e))) return;
+    if (s.date >= ws && s.date <= ref) dates.add(s.date);
+    if (!last || s.date > last) last = s.date;
+  });
+  return { count: dates.size, target: g.target || 1, met: dates.size >= (g.target || 1), last, days: last ? daysBetween(last, ref) : null };
+}
+function overdueList(ref) {
+  ref = ref || today();
+  return db.exercises.filter((e) => e.active !== false && e.remindDays)
+    .map((e) => ({ e, ds: daysSince(e.id, ref) }))
+    .filter((x) => x.ds == null || x.ds > x.e.remindDays)
+    .filter((x) => x.ds != null) // never-logged ones don't nag
+    .sort((a, b) => b.ds / b.e.remindDays - a.ds / a.e.remindDays);
+}
+
+/* ---------------- suggestion engine ---------------- */
+function suggestType() {
+  const ref = today();
+  const past = db.sessions.filter((s) => s.date < ref && !s.inProgress).sort((a, b) => b.date.localeCompare(a.date));
+  const [a, b] = past;
+  if (a && b && LIFT_TYPES.includes(a.type) && LIFT_TYPES.includes(b.type) &&
+      daysBetween(b.date, a.date) <= 1 && daysBetween(a.date, ref) <= 1) {
+    return { type: 'cardio', why: 'You lifted the last two days — cardio or rest.' };
+  }
+  const lastLift = past.find((s) => LIFT_TYPES.includes(s.type));
+  if (!lastLift) return { type: 'upper', why: '' };
+  const t = ['upper', 'cali'].includes(lastLift.type) ? 'lower' : 'upper';
+  return { type: t, why: `Last lifting day: ${LABEL[lastLift.type].toLowerCase()} (${ago(daysBetween(lastLift.date, ref))}).` };
+}
+function fitsDay(ex, type) {
+  if (ex.active === false) return false;
+  const d = ex.dayTypes || [];
+  if (type === 'full') return ['upper', 'lower', 'core'].includes(ex.region) || d.includes('full');
+  if (type === 'cardio') return ['cardio', 'core', 'mobility'].includes(ex.region) || d.includes('cardio');
+  if (type === 'light') return true; // suggestions still come from the mobility / core pools
+  return d.includes(type);
+}
+/* Exercises that are due: unmet weekly goals + overdue reminders. Returns {exId: reason}. */
+function dueMap(type, ref) {
+  const m = {};
+  db.goals.filter((g) => g.active !== false).forEach((g) => {
+    const st = goalStatus(g, ref); if (st.met) return;
+    // promote only the best-fitting exercise per goal, so a broad goal doesn't flood the plan
+    const cands = g.exIds.map(getEx).filter((e) => e.active !== false && (!type || fitsDay(e, type)));
+    if (!cands.length) return;
+    cands.sort((a, b) => rotationScore(b.id, ref, type) - rotationScore(a.id, ref, type));
+    if (!m[cands[0].id]) m[cands[0].id] = `Weekly goal: ${g.name} · ${st.count}/${st.target} this week`;
+  });
+  overdueList(ref).forEach(({ e, ds }) => { if (!type || fitsDay(e, type)) m[e.id] = `${ds} days since last (every ${e.remindDays} d)`; });
+  return m;
+}
+const REGION_OF = { upper: ['upper'], lower: ['lower'], cali: ['upper', 'lower'], full: ['upper', 'lower'], cardio: [], light: [] };
+const isCali = (e) => (e.tags || []).includes('calisthenics');
+/* Ranked candidates. kind: primary | aux | conditioning | coremob | mobility | core. side: push/pull/knee/hip/core/any */
+function candidates(plan, kind, side, ref) {
+  const due = dueMap(plan.type, ref);
+  const regs = REGION_OF[plan.type] || [];
+  const ok = (e) => {
+    if (!fitsDay(e, plan.type) || (plan.skip || []).includes(e.id) || (plan.avoid || []).includes(e.pattern)) return false;
+    if (plan.caliOnly && !isCali(e)) return false;
+    switch (kind) {
+      case 'primary': return (e.role === 'primary' || (e.role === 'power' && e.pattern === 'olympic')) && regs.includes(e.region);
+      case 'aux': return ['auxiliary', 'skill'].concat(plan.type === 'lower' ? ['power'] : []).includes(e.role) && (regs.includes(e.region) || e.region === 'core');
+      case 'skill': return e.role === 'skill' && (regs.includes(e.region) || e.region === 'core');
+      case 'pairaux': return e.role === 'auxiliary' && regs.includes(e.region);
+      case 'conditioning': return e.role === 'conditioning';
+      case 'coremob': return (e.region === 'core' && e.role === 'auxiliary') || e.role === 'mobility';
+      case 'mobility': return e.role === 'mobility';
+      case 'core': return e.region === 'core' && ['auxiliary', 'prehab'].includes(e.role);
+    }
+    return false;
+  };
+  const sideOk = (e) => !side || side === 'any' || (side === 'core' ? e.region === 'core' : sideOf(e) === side);
+  return db.exercises.filter((e) => ok(e) && sideOk(e))
+    .map((e) => ({ e, sc: rotationScore(e.id, ref, plan.type) + (due[e.id] ? 100 : 0) }))
+    .sort((a, b) => b.sc - a.sc).map((x) => ({ e: x.e, sc: x.sc, reason: due[x.e.id] || '' }));
+}
+/* Pick the best candidate. Repeating a movement pattern is allowed but mildly penalised (variety as a tie-breaker). */
+function pickOne(plan, kind, sides, used, usedPatterns, ref, opt) {
+  opt = opt || {};
+  for (const side of sides) {
+    const c = candidates(plan, kind, side, ref).filter((x) => !used.has(x.e.id))
+      .map((x) => ({ ...x, adj: x.sc > 0 && opt.diverse !== false && usedPatterns.has(x.e.pattern) ? x.sc * 0.75 : x.sc }))
+      .sort((a, b) => b.adj - a.adj)[0];
+    if (c) {
+      used.add(c.e.id); if (opt.track !== false) usedPatterns.add(c.e.pattern);
+      return { exId: c.e.id, kind: kind === 'primary' ? 'primary' : 'aux', reason: c.reason };
+    }
+  }
+  return null;
+}
+function sideOrder(plan, ref) {
+  const opts = ['upper', 'cali'].includes(plan.type) ? ['pull', 'push'] : plan.type === 'lower' ? ['knee', 'hip'] : null;
+  if (!opts) return ['any'];
+  const f = plan.focus || 'both';
+  if (f !== 'both') return [f];
+  const best = (s) => { const c = candidates(plan, 'primary', s, ref)[0]; return c ? rotationScore(c.e.id, ref, plan.type) + (c.reason ? 100 : 0) : -1; };
+  return opts.sort((a, b) => best(b) - best(a));
+}
+function fillBlock(plan, b, bi, used, usedPatterns, ref) {
+  const order = sideOrder(plan, ref); const focus = plan.focus || 'both';
+  const sideFor = (j) => order[j % order.length];
+  const withFallback = (s) => (s === 'any' ? ['any'] : [s, 'any']);
+  b.items = [];
+  if (b.fmt === 'skill') {
+    for (let j = 0; j < (b.n || 1); j++) {
+      const it = pickOne(plan, 'skill', withFallback(sideFor(j)), used, usedPatterns, ref, { track: false });
+      if (it) b.items.push(it);
+    }
+  } else if (b.fmt === 'primary' || b.fmt === 'pair') {
+    const s = sideFor(bi);
+    const p = pickOne(plan, 'primary', withFallback(s), used, usedPatterns, ref, { diverse: false });
+    if (p) b.items.push(p);
+    if (b.fmt === 'pair') {
+      const ps = p ? sideOf(getEx(p.exId)) : s;
+      const auxSide = focus === 'both' && OPP[ps] ? OPP[ps] : (OPP[ps] ? ps : 'any');
+      const a = pickOne(plan, 'pairaux', withFallback(auxSide), used, usedPatterns, ref) ||
+        pickOne(plan, 'aux', withFallback(auxSide), used, usedPatterns, ref);
+      if (a) b.items.push(a);
+    }
+  } else if (b.fmt === 'aux') {
+    const n = b.n || 3;
+    for (let j = 0; j < n; j++) {
+      let it;
+      if (b.pool) it = pickOne(plan, b.pool, ['any'], used, usedPatterns, ref);
+      else if (n >= 3 && j === n - 1) it = pickOne(plan, 'aux', ['core', 'any'], used, usedPatterns, ref);
+      else it = pickOne(plan, 'aux', withFallback(sideFor(j + bi)), used, usedPatterns, ref);
+      if (it) b.items.push(it);
+    }
+  }
+}
+function buildPlan(type, opts) {
+  opts = opts || {}; const ref = today();
+  const plan = { date: ref, type, focus: opts.focus || 'both', avoid: opts.avoid || [], skip: opts.skip || [], caliOnly: !!opts.caliOnly && type !== 'cali', blocks: [] };
+  const used = new Set(), usedPatterns = new Set();
+  const warm = db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(type) && !plan.skip.includes(e.id));
+  warm.forEach((e) => used.add(e.id));
+  if (warm.length) plan.blocks.push({ fmt: 'warm', label: 'Warm-up', items: warm.map((e) => ({ exId: e.id, kind: 'warm', reason: '' })) });
+  (BLOCKS[type] || []).forEach((tpl, i) => {
+    const b = { fmt: tpl.fmt, n: tpl.n, pool: tpl.pool, label: tpl.label || '', items: [] };
+    fillBlock(plan, b, i, used, usedPatterns, ref);
+    plan.blocks.push(b);
+  });
+  // Optional finisher for an unmet conditioning goal (e.g. sprints) on lifting days
+  if (LIFT_TYPES.includes(type)) {
+    const due = dueMap(type, ref);
+    const fin = Object.keys(due).map(getEx).find((e) => e.role === 'conditioning' && !used.has(e.id) &&
+      !plan.skip.includes(e.id) && !plan.avoid.includes(e.pattern));
+    if (fin) plan.blocks.push({ fmt: 'finisher', label: 'Finisher (optional)', items: [{ exId: fin.id, kind: 'aux', reason: due[fin.id] }] });
+  }
+  return plan;
+}
+function planIds(plan) { return plan.blocks.flatMap((b) => b.items.map((i) => i.exId)); }
+function rebuildPlan(changes) {
+  const p = db.plan || {};
+  db.plan = buildPlan(changes.type || p.type, { focus: changes.focus || (changes.type && changes.type !== p.type ? 'both' : p.focus),
+    avoid: changes.avoid || (changes.type && changes.type !== p.type ? [] : p.avoid), skip: p.skip || [],
+    caliOnly: 'caliOnly' in changes ? changes.caliOnly : p.caliOnly });
+  save();
+}
+function currentPlan() {
+  if (!db.plan || db.plan.date !== today() || !db.plan.blocks) { db.plan = buildPlan(suggestType().type); save(); }
+  return db.plan;
+}
+function swapItem(bi, ii) {
+  const plan = db.plan; const b = plan.blocks[bi]; const it = b.items[ii]; const ex = getEx(it.exId);
+  const kind = b.pool || (it.kind === 'primary' ? 'primary' : 'aux');
+  const s = sideOf(ex); const side = s === 'other' ? (ex.region === 'core' ? 'core' : 'any') : s;
+  const inPlan = new Set(planIds(plan));
+  let c = candidates(plan, kind, side, today()).filter((x) => !inPlan.has(x.e.id));
+  if (!c.length) c = candidates(plan, kind, 'any', today()).filter((x) => !inPlan.has(x.e.id));
+  if (!c.length) { toast('No other options here'); return; }
+  // rotate: remember what was swapped out so repeated taps cycle through options
+  plan.skipSwap = (plan.skipSwap || []).concat(it.exId);
+  const next = c.find((x) => !plan.skipSwap.includes(x.e.id)) || c[0];
+  b.items[ii] = { exId: next.e.id, kind: it.kind, reason: next.reason };
+  save();
+}
+function cycleFormat(bi) {
+  const plan = db.plan; const b = plan.blocks[bi];
+  b.fmt = FMT_ORDER[(FMT_ORDER.indexOf(b.fmt) + 1) % FMT_ORDER.length];
+  b.n = b.fmt === 'aux' ? 3 : b.fmt === 'skill' ? 2 : b.n;
+  const used = new Set(plan.blocks.filter((x, i) => i !== bi).flatMap((x) => x.items.map((i) => i.exId)));
+  const usedPatterns = new Set([...used].map((id) => getEx(id).pattern));
+  fillBlock(plan, b, bi - (plan.blocks[0].fmt === 'warm' ? 1 : 0), used, usedPatterns, today());
+  save();
+}
+
+/* ---------------- sessions ---------------- */
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const inProgress = () => db.sessions.find((s) => s.inProgress);
+function addToPlan(id) {
+  if (planIds(db.plan).includes(id)) { toast('Already in the plan'); return; }
+  db.plan.skip = (db.plan.skip || []).filter((x) => x !== id);
+  let b = db.plan.blocks.find((x) => x.fmt === 'extra');
+  if (!b) { b = { fmt: 'extra', label: 'Added', items: [] }; db.plan.blocks.push(b); }
+  b.items.push({ exId: id, kind: 'aux', reason: dueMap(null, today())[id] || '' }); save();
+}
+function newSession(type, list) {
+  const s = { id: uid(), date: today(), type, notes: '', inProgress: true,
+    entries: list.map((x) => (typeof x === 'string' ? { exId: x, sets: [], note: '' } : { exId: x.exId, block: x.block || '', sets: [], note: '' })) };
+  db.sessions.push(s); save(); return s;
+}
+const getSession = (id) => db.sessions.find((s) => s.id === id);
+function defaultUnit(exId) {
+  const h = hist(exId);
+  for (const x of h) for (const s of x.e.sets || []) if (s.u && Number(s.w) > 0) return s.u;
+  return db.settings.unit;
+}
+function lastSetsFor(exId, sid) { const h = hist(exId).filter((x) => x.sid !== sid); return h.length ? h[0].e.sets || [] : []; }
+
+/* ---------------- UI helpers ---------------- */
+const $app = document.getElementById('app');
+function toast(msg) {
+  const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2200);
+}
+function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+const badgeFor = (e) => `<span class="badge">${esc(LABEL[e.role] || e.role)}</span>`;
+
+/* ---------------- views ---------------- */
+function viewToday() {
+  const ref = today(); const sug = suggestType();
+  const plan = currentPlan();
+  const ip = inProgress();
+  let h = `<div class="sub">${fmtDate(ref, { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Today</h1>`;
+  if (ip) h += `<div class="banner">Workout in progress <a href="#/session/${ip.id}">Continue ›</a></div>`;
+  const lb = db.settings.lastBackup;
+  if (!lb || daysBetween(lb.slice(0, 10), ref) > 14) h += `<div class="card small">💾 ${lb ? `Last backup ${ago(daysBetween(lb.slice(0, 10), ref))}.` : 'No backup yet.'} Your data lives only on this phone — <a href="#/settings">back it up</a>.</div>`;
+
+  // Due (information only — you decide)
+  const goals = db.goals.filter((g) => g.active !== false).map((g) => ({ g, st: goalStatus(g, ref) }));
+  const od = overdueList(ref); const inPlan = new Set(planIds(plan));
+  const addBtn = (id) => (inPlan.has(id) ? '<span class="badge ok">In plan</span>' : `<button class="ibtn" style="color:var(--blue)" data-act="dueadd" data-id="${id}">＋ Add</button>`);
+  h += `<h3>Due</h3><div class="list">`;
+  goals.forEach(({ g, st }) => {
+    const pick = !st.met ? (g.exIds.find((id) => inPlan.has(id)) || g.exIds.slice().sort((a, b) => rotationScore(b, ref) - rotationScore(a, ref))[0]) : null;
+    h += `<div class="row goalrow"><div class="ring ${st.met ? 'ok' : ''}">${st.met ? '✓' : `${st.count}/${st.target}`}</div>
+      <div class="grow"><div class="name">${esc(g.name)}</div><div class="meta">${st.met ? 'Done this week' : 'Not done this week'} · last ${ago(st.days)}</div></div>
+      ${pick ? addBtn(pick) : ''}</div>`;
+  });
+  od.forEach(({ e, ds }) => {
+    h += `<div class="row"><div class="ring" style="width:30px;text-align:center">⏰</div>
+      <div class="grow" data-act="openex" data-id="${e.id}"><div class="name">${esc(e.name)}</div><div class="meta">${ds} days since last · target every ${e.remindDays} d</div></div>${addBtn(e.id)}</div>`;
+  });
+  if (!goals.length && !od.length) h += `<div class="row muted">Nothing due 🎉</div>`;
+  h += `</div>`;
+
+  // Build your day
+  h += `<h3>Build today's workout</h3><div class="seg">${DAY_TYPES.map((t) =>
+    `<button data-act="type" data-type="${t}" class="${t === plan.type ? 'on' : ''}">${SEG_LABEL[t]}${t === sug.type ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>`;
+  if (sug.why) h += `<div class="sub" style="margin:0 4px 6px">● Suggested: <b>${LABEL[sug.type]}</b>. ${esc(sug.why)}</div>`;
+  if (FOCUS[plan.type]) {
+    h += `<div class="seg">${FOCUS[plan.type].map((f) => `<button data-act="focus" data-f="${f}" class="${(plan.focus || 'both') === f ? 'on' : ''}">${FOCUS_LABEL[f]}</button>`).join('')}</div>`;
+  }
+  if (['upper', 'lower', 'full'].includes(plan.type)) {
+    h += `<div class="chips"><button class="chip ${plan.caliOnly ? 'on' : ''}" data-act="calionly">🤸 Calisthenics only</button></div>`;
+  }
+  const regs = REGION_OF[plan.type] || [];
+  const pats = [...new Set(db.exercises.filter((e) => e.active !== false && (regs.includes(e.region) || (plan.type !== 'light' && e.region === 'core')) &&
+    !['warmup', 'mobility', 'prehab'].includes(e.role)).map((e) => e.pattern).filter(Boolean))].sort();
+  if (pats.length) {
+    h += `<div class="sub" style="margin:6px 4px 2px">Avoid today (sore or injured):</div><div class="chips">${pats.map((p) =>
+      `<button class="chip ${(plan.avoid || []).includes(p) ? 'on' : ''}" data-act="avoid" data-p="${esc(p)}">${(plan.avoid || []).includes(p) ? '✕ ' : ''}${esc(p)}</button>`).join('')}</div>`;
+  }
+
+  let letter = 0;
+  plan.blocks.forEach((b, bi) => {
+    const isLift = ['skill', 'primary', 'pair', 'aux'].includes(b.fmt);
+    const L = isLift || b.fmt === 'finisher' ? String.fromCharCode(65 + letter++) : '';
+    const title = b.fmt === 'warm' ? 'Warm-up' : b.fmt === 'finisher' ? `${L} · ${b.label}` : b.fmt === 'extra' ? 'Added' : `${L} · ${b.label || FMT_LABEL[b.fmt]}`;
+    h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">${esc(title)}</h3>
+      ${isLift && !b.pool ? `<button class="link small" data-act="fmt" data-bi="${bi}">Format: ${FMT_LABEL[b.fmt]} ⇄</button>` : ''}</div><div class="list">`;
+    if (!b.items.length) h += `<div class="row muted small">No matching exercises — change focus or avoid list, or add one.</div>`;
+    b.items.forEach((it, ii) => {
+      const e = getEx(it.exId);
+      const tag = b.fmt === 'warm' ? '' : `<span class="badge ${it.kind === 'primary' ? 'accent' : ''}">${L}${ii + 1} · ${it.kind === 'primary' ? 'Primary' : LABEL[e.role] || 'Aux'}</span> `;
+      h += `<div class="row"><div class="grow" data-act="openex" data-id="${e.id}">
+        <div class="name">${esc(e.name)}</div>
+        <div class="meta">${tag}${esc(lastLine(e.id))}</div>
+        ${it.reason ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
+        ${b.fmt !== 'warm' && b.fmt !== 'extra' ? `<button class="ibtn" data-act="swap" data-bi="${bi}" data-ii="${ii}" aria-label="Swap">⇄</button>` : ''}
+        <button class="ibtn" data-act="rm" data-bi="${bi}" data-ii="${ii}" aria-label="Not today">✕</button></div>`;
+    });
+    h += `</div>`;
+  });
+  h += `<button class="link" data-act="addplan">＋ Add exercise</button>`;
+  h += `<div class="sub" style="margin:0 4px">⇄ swaps for another option that hasn't been done recently. ✕ removes it for today.</div>`;
+  h += `<button class="btn" data-act="start">Start workout</button>`;
+  const lastSame = [...db.sessions].filter((s) => s.type === plan.type && !s.inProgress).sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (lastSame) h += `<button class="btn sec" data-act="repeat" data-sid="${lastSame.id}">Repeat last ${LABEL[plan.type].toLowerCase()} day (${fmtDate(lastSame.date, { day: 'numeric', month: 'short' })})</button>`;
+  h += `<button class="btn sec" data-act="rebuild">Reset suggestions</button>`;
+  h += `<button class="btn sec" data-act="blank">Start empty workout</button>`;
+  return h;
+}
+function viewSession(id) {
+  const s = getSession(id); if (!s) return `<div class="empty">Workout not found.</div>`;
+  let h = `<div class="top-actions"><a href="#/${s.inProgress ? 'today' : 'history'}">‹ Back</a>
+    ${s.estimated ? '<span class="badge warn">Imported · estimated date</span>' : ''}</div>
+    <h1>${s.inProgress ? 'Workout' : esc(fmtDate(s.date))}</h1>
+    <div class="list"><div class="field"><label>Date</label><input type="date" data-sf="date" value="${s.date}"></div>
+    <div class="field"><label>Type</label><select data-sf="type">${DAY_TYPES.map((t) => `<option value="${t}" ${t === s.type ? 'selected' : ''}>${LABEL[t]}</option>`).join('')}</select></div>
+    <div class="field"><label>Notes</label><input data-sf="notes" value="${esc(s.notes)}" placeholder="How did it feel?"></div></div>`;
+  s.entries.forEach((en, ei) => {
+    const ex = getEx(en.exId); const last = hist(en.exId).find((x) => x.sid !== s.id);
+    h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${en.block ? `<span class="badge accent">${esc(en.block)}</span> ` : ''}<b>${esc(ex.name)}</b>
+      <div class="last">${last ? `Last (${ago(daysBetween(last.date, s.date))}): ${esc(fmtEntry(last.e, ex.metric))}` : 'First time'}${ex.note ? `<br>${esc(ex.note)}` : ''}</div></div>
+      <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
+      <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
+      <button class="ibtn" data-act="rmentry" data-ei="${ei}" aria-label="Remove">✕</button></div>`;
+    if (ex.metric === 'done') {
+      const done = (en.sets[0] || {}).done;
+      h += `<label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>`;
+    } else {
+      const noW = ex.metric === 'rounds';
+      const rl = ex.metric === 'sec' ? 'Sec' : ex.metric === 'rounds' ? 'Rounds' : 'Reps';
+      if (en.raw && !en.sets.length) h += `<div class="last">Logged as: ${esc(en.raw)}</div>`;
+      if (en.sets.length) h += `<div class="sethead ${noW ? 'noweight' : ''}"><span>Set</span>${noW ? '' : '<span>Weight</span><span></span>'}<span>${rl}</span><span></span></div>`;
+      h += `<div class="sets">`;
+      en.sets.forEach((st, si) => {
+        h += `<div class="set ${noW ? 'noweight' : ''}"><span class="n">${si + 1}</span>
+          ${noW ? '' : `<input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="w" value="${st.w ?? ''}" placeholder="BW">
+          <button class="unit" data-act="unit" data-ei="${ei}" data-si="${si}">${st.u || db.settings.unit}</button>`}
+          <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="r" value="${st.r ?? ''}" placeholder="${rl.toLowerCase()}">
+          <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
+      });
+      h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
+        ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}</div>`;
+    }
+    h += `<div class="ex-f"><input data-ei="${ei}" data-f="note" value="${esc(en.note)}" placeholder="Note"></div></div>`;
+  });
+  h += `<button class="link" data-act="addentry">＋ Add exercise</button>`;
+  if (s.inProgress) h += `<button class="btn" data-act="finish">Finish workout</button>`;
+  h += `<button class="btn danger" data-act="delsession">Delete workout</button>`;
+  return h;
+}
+
+function viewHistory() {
+  const ss = [...db.sessions].sort((a, b) => b.date.localeCompare(a.date) || (b.inProgress ? 1 : 0));
+  let h = `<h1>History</h1><div class="sub">${ss.length} workouts</div>`;
+  if (!ss.length) return h + `<div class="empty">No workouts yet.</div>`;
+  let month = '';
+  ss.forEach((s) => {
+    const m = fmtDate(s.date, { month: 'long', year: 'numeric' });
+    if (m !== month) { if (month) h += `</div>`; month = m; h += `<h3>${m}</h3><div class="list">`; }
+    const names = s.entries.map((e) => getEx(e.exId)).filter((e) => e.role !== 'warmup').map((e) => e.name);
+    h += `<a class="row tap" href="#/session/${s.id}"><div class="grow"><div class="name">${fmtDate(s.date)} · ${LABEL[s.type] || s.type}
+      ${s.inProgress ? '<span class="badge accent">In progress</span>' : ''}${s.estimated ? ' <span class="badge">est.</span>' : ''}</div>
+      <div class="meta">${esc(names.slice(0, 5).join(', '))}${names.length > 5 ? '…' : ''}</div></div><span class="chev">›</span></a>`;
+  });
+  return h + `</div>`;
+}
+
+let exFilter = { q: '', region: 'all', review: false };
+function viewExercises() {
+  const ref = today(); const q = exFilter.q.toLowerCase();
+  const unreviewed = db.exercises.filter((e) => !e.reviewed).length;
+  let h = `<div class="top-actions"><h1>Exercises</h1><button class="link" data-act="newex">＋ New</button></div>
+    <input type="search" id="exq" placeholder="Search (English or Polish)" value="${esc(exFilter.q)}">
+    <div class="chips" style="margin-top:8px">${['all'].concat(REGIONS).map((r) =>
+      `<button class="chip ${exFilter.region === r ? 'on' : ''}" data-act="exregion" data-r="${r}">${r === 'all' ? 'All' : LABEL[r]}</button>`).join('')}
+      <button class="chip ${exFilter.cali ? 'on' : ''}" data-act="excali">🤸 Calisthenics</button>
+      <button class="chip ${exFilter.review ? 'on' : ''}" data-act="exreview">Needs review (${unreviewed})</button></div>`;
+  const list = db.exercises.filter((e) => (exFilter.region === 'all' || e.region === exFilter.region) &&
+    (!exFilter.review || !e.reviewed) && (!exFilter.cali || isCali(e)) &&
+    (!q || e.name.toLowerCase().includes(q) || (e.pl || '').toLowerCase().includes(q) || (e.pattern || '').includes(q)));
+  REGIONS.forEach((r) => {
+    const inR = list.filter((e) => e.region === r); if (!inR.length) return;
+    h += `<h3>${LABEL[r]} · ${inR.length}</h3><div class="list">`;
+    ROLES.forEach((role) => inR.filter((e) => e.role === role).forEach((e) => {
+      const ds = daysSince(e.id, ref);
+      h += `<a class="row tap" href="#/exercise/${e.id}"><div class="grow"><div class="name">${esc(e.name)}${e.active === false ? ' <span class="badge">archived</span>' : ''}</div>
+        <div class="meta">${badgeFor(e)} ${esc(e.pattern || '')}${e.remindDays ? ` · every ${e.remindDays} d` : ''} · ${ago(ds)}</div></div><span class="chev">›</span></a>`;
+    }));
+    h += `</div>`;
+  });
+  if (!list.length) h += `<div class="empty">No matches.</div>`;
+  return h;
+}
+
+function chartSVG(points, unit) {
+  if (points.length < 2) return '';
+  const W = 340, H = 160, L = 34, R = 10, T = 10, B = 22;
+  const ys = points.map((p) => p.y); let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+  const t0 = parseD(points[0].x).getTime(), t1 = parseD(points[points.length - 1].x).getTime() || t0 + 1;
+  const X = (d) => L + ((parseD(d).getTime() - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+  const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join('');
+  const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
+  return `<div class="card chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress chart">
+    ${ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="axis" x="${L - 4}" y="${Y(v) + 3}" text-anchor="end">${round1(v)}</text>`).join('')}
+    <path class="line" d="${path}"/>${points.map((p) => `<circle class="pt" cx="${X(p.x)}" cy="${Y(p.y)}" r="3"/>`).join('')}
+    <text class="axis" x="${L}" y="${H - 6}">${fmtDate(points[0].x, { day: 'numeric', month: 'short' })}</text>
+    <text class="axis" x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDate(points[points.length - 1].x, { day: 'numeric', month: 'short' })}</text>
+    <text class="axis" x="${L}" y="9">${esc(unit)}</text></svg></div>`;
+}
+
+function viewExercise(id) {
+  const e = exMap()[id]; if (!e) return `<div class="empty">Exercise not found.</div>`;
+  const h0 = hist(id); const unit = db.settings.unit; const ref = today();
+  let h = `<div class="top-actions"><a href="javascript:history.back()">‹ Back</a><a href="#/edit/${e.id}">Edit</a></div>
+    <h1 style="font-size:26px">${esc(e.name)}</h1>${e.pl ? `<div class="sub">🇵🇱 ${esc(e.pl)}</div>` : ''}
+    <div style="margin:8px 0">${badgeFor(e)} <span class="badge">${LABEL[e.region]}</span> <span class="badge">${esc(e.pattern || '')}</span>
+    ${(e.warmupFor || []).map((t) => `<span class="badge ok">Warm-up: ${LABEL[t]}</span>`).join(' ')}
+    ${isCali(e) ? '<span class="badge ok">🤸 Calisthenics</span>' : ''}
+    ${e.remindDays ? `<span class="badge accent">Remind after ${e.remindDays} d</span>` : ''}${e.reviewed ? '' : ' <span class="badge warn">Not reviewed</span>'}</div>
+    ${e.note ? `<div class="card small">${esc(e.note)}</div>` : ''}`;
+  // stats
+  const weighted = h0.map((x) => ({ x: x.date, t: topWeight(x.e) })).filter((p) => p.t).reverse();
+  const best = weighted.reduce((b, p) => (!b || p.t.kg > b.t.kg ? p : b), null);
+  h += `<div class="stat"><div><b>${h0.length}</b><span>times logged</span></div><div><b>${ago(daysSince(id, ref))}</b><span>last done</span></div>
+    ${best ? `<div><b>${round1(convert(best.t.kg, 'kg', unit))} ${unit}</b><span>best top set</span></div>` : ''}</div>`;
+  if (weighted.length >= 2) {
+    h += `<h3>Top set weight</h3>` + chartSVG(weighted.map((p) => ({ x: p.x, y: round1(convert(p.t.kg, 'kg', unit)) })), unit);
+  } else if (e.metric === 'reps' || e.metric === 'sec') {
+    const pts = h0.map((x) => ({ x: x.date, y: Math.max(0, ...(x.e.sets || []).map((s) => Number(s.r) || 0)) })).filter((p) => p.y > 0).reverse();
+    if (pts.length >= 2) h += `<h3>Best set (${e.metric === 'sec' ? 'seconds' : 'reps'})</h3>` + chartSVG(pts, e.metric === 'sec' ? 'sec' : 'reps');
+  }
+  h += `<h3>History</h3><div class="list">`;
+  if (!h0.length) h += `<div class="row muted">Not logged yet.</div>`;
+  h0.forEach((x) => {
+    h += `<a class="row tap" href="#/session/${x.sid}"><div class="grow"><div class="name">${fmtDate(x.date)}${x.s.estimated ? ' <span class="badge">est.</span>' : ''}</div>
+      <div class="meta">${esc(fmtEntry(x.e, e.metric))}${x.e.note ? ' — ' + esc(x.e.note) : ''}</div></div><span class="chev">›</span></a>`;
+  });
+  return h + `</div>`;
+}
+
+function viewEdit(id) {
+  const isNew = id === 'new';
+  const e = isNew ? { id: '', name: decodeURIComponent((location.hash.split('?name=')[1] || '')), pl: '', region: 'upper', role: 'auxiliary',
+    pattern: '', metric: 'reps', remindDays: null, warmupFor: [], dayTypes: ['upper'], note: '', active: true, reviewed: true } : exMap()[id];
+  if (!e) return `<div class="empty">Not found.</div>`;
+  const opt = (arr, v, lab) => arr.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${lab ? lab(x) : x}</option>`).join('');
+  const boxes = (name, vals) => `<div class="opts">${DAY_TYPES.map((t) => `<label><input type="checkbox" name="${name}" value="${t}" ${vals.includes(t) ? 'checked' : ''}>${LABEL[t]}</label>`).join('')}</div>`;
+  const patterns = [...new Set(db.exercises.map((x) => x.pattern).filter(Boolean))].sort();
+  return `<div class="top-actions"><a href="javascript:history.back()">Cancel</a></div><h1>${isNew ? 'New exercise' : 'Edit exercise'}</h1>
+  <form id="exform"><div class="list">
+    <div class="field"><label>Name</label><input name="name" required value="${esc(e.name)}"></div>
+    <div class="field"><label>Polish name</label><input name="pl" value="${esc(e.pl)}"></div>
+    <div class="field"><label>Body region</label><select name="region">${opt(REGIONS, e.region, (x) => LABEL[x])}</select></div>
+    <div class="field"><label>Role</label><select name="role">${opt(ROLES, e.role, (x) => LABEL[x])}</select></div>
+    <div class="field"><label>Movement pattern</label><input name="pattern" list="patterns" value="${esc(e.pattern)}"><datalist id="patterns">${patterns.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></div>
+    <div class="field"><label>Measured in</label><select name="metric">${opt(Object.keys(METRICS), e.metric, (x) => METRICS[x])}</select></div>
+  </div><div class="list">
+    <div class="field"><label>Remind me if not done in (days) — leave blank for no reminder</label><input name="remindDays" inputmode="numeric" value="${e.remindDays || ''}"></div>
+    <div class="field"><label>Always include as a warm-up on</label>${boxes('warmupFor', e.warmupFor || [])}</div>
+    <div class="field"><label>Can be suggested on</label>${boxes('dayTypes', e.dayTypes || [])}</div>
+    <div class="field"><label>Notes / cues</label><textarea name="note" rows="2">${esc(e.note)}</textarea></div>
+    <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="active" ${e.active !== false ? 'checked' : ''}> Active (uncheck to archive)</label>
+      <label class="check" style="color:var(--text)"><input type="checkbox" name="cali" ${isCali(e) ? 'checked' : ''}> 🤸 Calisthenics</label>
+      <label class="check" style="color:var(--text)"><input type="checkbox" name="reviewed" ${e.reviewed ? 'checked' : ''}> Reviewed</label></div>
+  </div>
+  <button class="btn" type="submit">Save</button></form>
+  ${!isNew && !hist(id).length ? `<button class="btn danger" data-act="delex" data-id="${id}">Delete exercise</button>` : ''}`;
+}
+
+let goalEdit = null;
+function viewGoals() {
+  const ref = today();
+  let h = `<div class="top-actions"><h1>Goals</h1><button class="link" data-act="newgoal">＋ New goal</button></div>
+    <div class="sub">Weekly goals reset every Monday. Any listed exercise counts toward a goal.</div><h3>Weekly goals</h3><div class="list">`;
+  db.goals.forEach((g) => {
+    const st = goalStatus(g, ref);
+    h += `<a class="row tap goalrow" href="#/goal/${g.id}"><div class="ring ${st.met ? 'ok' : ''}">${st.met ? '✓' : `${st.count}/${st.target}`}</div>
+      <div class="grow"><div class="name">${esc(g.name)}${g.active === false ? ' <span class="badge">paused</span>' : ''}</div>
+      <div class="meta">${g.target}× per week · last ${ago(st.days)} · ${esc(g.exIds.map((x) => getEx(x).name).join(', '))}</div></div><span class="chev">›</span></a>`;
+  });
+  if (!db.goals.length) h += `<div class="row muted">No goals yet.</div>`;
+  h += `</div><h3>Exercise reminders</h3><div class="sub" style="margin:0 4px 6px">Set “Remind me if not done in…” on any exercise (Edit).</div><div class="list">`;
+  const rem = db.exercises.filter((e) => e.remindDays && e.active !== false).map((e) => ({ e, ds: daysSince(e.id, ref) }))
+    .sort((a, b) => (b.ds ?? -1) / b.e.remindDays - (a.ds ?? -1) / a.e.remindDays);
+  rem.forEach(({ e, ds }) => {
+    const over = ds != null && ds > e.remindDays;
+    h += `<a class="row tap" href="#/exercise/${e.id}"><div class="grow"><div class="name">${esc(e.name)}</div>
+      <div class="meta">every ${e.remindDays} d · last ${ago(ds)}</div></div>${over ? '<span class="badge accent">Overdue</span>' : ds == null ? '<span class="badge">Never</span>' : '<span class="badge ok">OK</span>'}</a>`;
+  });
+  return h + `</div>`;
+}
+function viewGoal(id) {
+  if (!goalEdit || goalEdit.id !== id) {
+    const g = id === 'new' ? { id: 'g_' + uid(), name: '', target: 1, exIds: [], active: true, isNew: true } : db.goals.find((x) => x.id === id);
+    if (!g) return `<div class="empty">Goal not found.</div>`;
+    goalEdit = JSON.parse(JSON.stringify(g));
+  }
+  const g = goalEdit;
+  return `<div class="top-actions"><a href="#/goals" data-act="cancelgoal">Cancel</a></div><h1>${g.isNew ? 'New goal' : 'Edit goal'}</h1>
+  <div class="list"><div class="field"><label>Name</label><input id="gname" value="${esc(g.name)}" placeholder="e.g. Sprints"></div>
+  <div class="field"><label>Times per week</label><input id="gtarget" inputmode="numeric" value="${g.target}"></div>
+  <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" id="gactive" ${g.active !== false ? 'checked' : ''}> Active</label></div></div>
+  <h3>Exercises that count</h3><div class="list">${g.exIds.map((x, i) => `<div class="row"><div class="grow name">${esc(getEx(x).name)}</div><button class="ibtn" data-act="grm" data-i="${i}">✕</button></div>`).join('') || '<div class="row muted">None yet</div>'}</div>
+  <button class="link" data-act="gadd">＋ Add exercise</button>
+  <button class="btn" data-act="gsave">Save goal</button>${g.isNew ? '' : `<button class="btn danger" data-act="gdel">Delete goal</button>`}`;
+}
+
+function viewSettings() {
+  const lb = db.settings.lastBackup;
+  return `<h1>More</h1><h3>Units</h3><div class="seg">${['kg', 'lb'].map((u) => `<button data-act="unitpref" data-u="${u}" class="${db.settings.unit === u ? 'on' : ''}">${u}</button>`).join('')}</div>
+  <div class="sub" style="margin:0 4px">Default for new sets and charts. Each set can still be switched between kg and lb.</div>
+  <h3>Backup</h3><div class="list">
+    <div class="row tap" data-act="export"><div class="grow"><div class="name">Export backup</div><div class="meta">${lb ? 'Last: ' + fmtDate(lb.slice(0, 10)) : 'Never backed up'} · save to Files / iCloud Drive</div></div><span class="chev">›</span></div>
+    <label class="row tap"><div class="grow"><div class="name">Restore from backup</div><div class="meta">Replaces everything on this phone</div></div><input type="file" id="importfile" accept="application/json,.json" hidden><span class="chev">›</span></label>
+  </div>
+  <h3>Install on iPhone</h3><div class="card small">Open this page in <b>Safari</b> → tap <b>Share</b> → <b>Add to Home Screen</b>. It then opens full-screen and works offline at the gym. Keep using the home-screen icon (not a Safari tab) so iOS keeps your data.</div>
+  <h3>Data</h3><div class="list"><div class="row"><div class="grow">${db.exercises.length} exercises · ${db.sessions.length} workouts</div></div>
+  <div class="row tap" data-act="reset"><div class="grow" style="color:#ff3b30">Reset to original imported data</div></div></div>
+  <div class="sub" style="text-align:center;margin-top:16px">Forma ${APP_VERSION} · <span id="persist"></span></div>`;
+}
+
+/* ---------------- exercise picker sheet ---------------- */
+let pickCb = null, pickQ = '';
+function openPicker(cb) { pickCb = cb; pickQ = ''; renderPicker(); }
+function closePicker() { const el = document.getElementById('sheet'); el.hidden = true; el.innerHTML = ''; pickCb = null; }
+function renderPicker(keepFocus) {
+  const el = document.getElementById('sheet'); const ref = today(); const q = pickQ.toLowerCase();
+  const list = db.exercises.filter((e) => e.active !== false && (!q || e.name.toLowerCase().includes(q) || (e.pl || '').toLowerCase().includes(q)))
+    .sort((a, b) => (daysSince(a.id, ref) ?? 9999) - (daysSince(b.id, ref) ?? 9999) || a.name.localeCompare(b.name));
+  const body = `<div class="list">${list.slice(0, 120).map((e) => `<div class="row tap" data-pick="${e.id}"><div class="grow"><div class="name">${esc(e.name)}</div>
+    <div class="meta">${LABEL[e.region]} · ${LABEL[e.role]} · ${ago(daysSince(e.id, ref))}</div></div></div>`).join('')}</div>
+    ${q ? `<button class="btn sec" data-act="pnew">Create “${esc(pickQ)}”</button>` : ''}`;
+  if (keepFocus && el.querySelector('.pb')) { el.querySelector('.pb').innerHTML = body; return; }
+  el.innerHTML = `<div class="panel"><div class="ph"><input type="search" id="pq" placeholder="Search exercises" value="${esc(pickQ)}"><button class="link" data-act="pclose">Close</button></div><div class="pb">${body}</div></div>`;
+  el.hidden = false;
+}
+
+/* ---------------- router ---------------- */
+function render() {
+  const hash = location.hash || '#/today';
+  const [path, query] = hash.slice(2).split('?');
+  const [view, arg] = path.split('/');
+  const params = Object.fromEntries(new URLSearchParams(query || ''));
+  let html;
+  switch (view) {
+    case 'session': html = viewSession(arg); break;
+    case 'history': html = viewHistory(); break;
+    case 'exercises': html = viewExercises(); break;
+    case 'exercise': html = viewExercise(arg); break;
+    case 'edit': html = viewEdit(arg); break;
+    case 'goals': html = viewGoals(); break;
+    case 'goal': html = viewGoal(arg); break;
+    case 'settings': html = viewSettings(); break;
+    default: html = viewToday(params);
+  }
+  $app.innerHTML = html;
+  const tab = { session: 'history', exercise: 'exercises', edit: 'exercises', goal: 'goals' }[view] || view || 'today';
+  document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  if (view === 'settings' && navigator.storage && navigator.storage.persisted) {
+    navigator.storage.persisted().then((p) => { const el = document.getElementById('persist'); if (el) el.textContent = p ? 'storage: persistent' : 'storage: standard'; });
+  }
+}
+let lastView = '';
+window.addEventListener('hashchange', () => {
+  const v = (location.hash.slice(2).split('/')[0]) || 'today';
+  if (v !== lastView) window.scrollTo(0, 0);
+  lastView = v; render();
+});
+
+/* ---------------- events ---------------- */
+function rerenderKeepScroll() { const y = window.scrollY; render(); window.scrollTo(0, y); }
+function currentSession() { const m = location.hash.match(/^#\/session\/([^/?]+)/); return m ? getSession(m[1]) : null; }
+
+document.addEventListener('click', async (ev) => {
+  const pick = ev.target.closest('[data-pick]');
+  if (pick && pickCb) { const cb = pickCb; closePicker(); cb(pick.dataset.pick); return; }
+  const t = ev.target.closest('[data-act]'); if (!t) return;
+  const a = t.dataset.act; const s = currentSession();
+  const ei = t.dataset.ei != null ? Number(t.dataset.ei) : null;
+  switch (a) {
+    case 'type': rebuildPlan({ type: t.dataset.type }); rerenderKeepScroll(); break;
+    case 'focus': rebuildPlan({ focus: t.dataset.f }); rerenderKeepScroll(); break;
+    case 'calionly': rebuildPlan({ caliOnly: !db.plan.caliOnly }); rerenderKeepScroll(); break;
+    case 'avoid': {
+      const p = t.dataset.p; const av = new Set(db.plan.avoid || []);
+      av.has(p) ? av.delete(p) : av.add(p); rebuildPlan({ avoid: [...av] }); rerenderKeepScroll(); break;
+    }
+    case 'rebuild': db.plan = buildPlan(db.plan.type); save(); render(); toast('Suggestions reset'); break;
+    case 'fmt': cycleFormat(Number(t.dataset.bi)); rerenderKeepScroll(); break;
+    case 'swap': swapItem(Number(t.dataset.bi), Number(t.dataset.ii)); rerenderKeepScroll(); break;
+    case 'rm': {
+      const b = db.plan.blocks[Number(t.dataset.bi)]; const [it] = b.items.splice(Number(t.dataset.ii), 1);
+      db.plan.skip = (db.plan.skip || []).concat(it.exId);
+      if (!b.items.length && ['extra', 'finisher'].includes(b.fmt)) db.plan.blocks.splice(Number(t.dataset.bi), 1);
+      save(); rerenderKeepScroll(); break;
+    }
+    case 'openex': go('#/exercise/' + t.dataset.id); break;
+    case 'dueadd': addToPlan(t.dataset.id); rerenderKeepScroll(); break;
+    case 'addplan': openPicker((id) => { addToPlan(id); rerenderKeepScroll(); }); break;
+    case 'start': {
+      if (inProgress() && !confirm('A workout is already in progress. Start a new one anyway?')) return;
+      const entries = []; let letter = 0;
+      db.plan.blocks.forEach((b) => {
+        const L = ['skill', 'primary', 'pair', 'aux', 'finisher'].includes(b.fmt) ? String.fromCharCode(65 + letter++) : '';
+        b.items.forEach((it, ii) => entries.push({ exId: it.exId, block: L ? `${L}${ii + 1}` : '' }));
+      });
+      const ses = newSession(db.plan.type, entries); go('#/session/' + ses.id); break;
+    }
+    case 'repeat': {
+      const src = getSession(t.dataset.sid); const seen = new Set();
+      const list = src.entries.filter((e) => !seen.has(e.exId) && seen.add(e.exId)).map((e) => ({ exId: e.exId, block: e.block || '' }));
+      const ses = newSession(src.type, list); go('#/session/' + ses.id); break;
+    }
+    case 'blank': { const ses = newSession(db.plan ? db.plan.type : 'upper', []); go('#/session/' + ses.id); break; }
+    case 'addset': {
+      const en = s.entries[ei]; const prev = en.sets[en.sets.length - 1];
+      const lastSets = lastSetsFor(en.exId, s.id); const ref = lastSets[en.sets.length] || lastSets[lastSets.length - 1];
+      const base = prev || ref || {};
+      en.sets.push({ w: base.w ?? null, u: base.u || defaultUnit(en.exId), r: base.r ?? null });
+      save(); rerenderKeepScroll(); break;
+    }
+    case 'copylast': {
+      const en = s.entries[ei]; en.sets = lastSetsFor(en.exId, s.id).filter((x) => !x.done).map((x) => ({ w: x.w ?? null, u: x.u || defaultUnit(en.exId), r: x.r ?? null }));
+      save(); rerenderKeepScroll(); break;
+    }
+    case 'rmset': s.entries[ei].sets.splice(Number(t.dataset.si), 1); save(); rerenderKeepScroll(); break;
+    case 'unit': { const st = s.entries[ei].sets[Number(t.dataset.si)]; st.u = (st.u || db.settings.unit) === 'kg' ? 'lb' : 'kg'; save(); t.textContent = st.u; break; }
+    case 'mv': { const d = Number(t.dataset.d); const j = ei + d; if (j < 0 || j >= s.entries.length) return; const [x] = s.entries.splice(ei, 1); s.entries.splice(j, 0, x); save(); rerenderKeepScroll(); break; }
+    case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); render(); window.scrollTo(0, document.body.scrollHeight); }); break;
+    case 'finish': {
+      s.entries = s.entries.filter((e) => entryHasData(e) || e.note); s.inProgress = false; save();
+      toast(`Saved · ${s.entries.length} exercise${s.entries.length === 1 ? '' : 's'}`); db.plan = null; save(); go('#/today'); break;
+    }
+    case 'delsession': if (!confirm('Delete this workout? This cannot be undone.')) return; db.sessions = db.sessions.filter((x) => x.id !== s.id); save(); go('#/history'); break;
+    case 'exregion': exFilter.region = t.dataset.r; render(); break;
+    case 'exreview': exFilter.review = !exFilter.review; render(); break;
+    case 'excali': exFilter.cali = !exFilter.cali; render(); break;
+    case 'newex': go('#/edit/new'); break;
+    case 'delex': if (!confirm('Delete this exercise?')) return; db.exercises = db.exercises.filter((e) => e.id !== t.dataset.id); save(); go('#/exercises'); break;
+    case 'newgoal': goalEdit = null; go('#/goal/new'); break;
+    case 'gadd': syncGoalFields(); openPicker((id) => { if (!goalEdit.exIds.includes(id)) goalEdit.exIds.push(id); render(); }); break;
+    case 'grm': syncGoalFields(); goalEdit.exIds.splice(Number(t.dataset.i), 1); render(); break;
+    case 'gsave': {
+      syncGoalFields(); const g = goalEdit; if (!g.name.trim()) { toast('Give the goal a name'); return; }
+      if (!g.exIds.length) { toast('Add at least one exercise'); return; }
+      const isNew = g.isNew; delete g.isNew;
+      if (isNew) db.goals.push(g); else db.goals[db.goals.findIndex((x) => x.id === g.id)] = g;
+      goalEdit = null; db.plan = null; save(); go('#/goals'); break;
+    }
+    case 'gdel': if (!confirm('Delete this goal?')) return; db.goals = db.goals.filter((x) => x.id !== goalEdit.id); goalEdit = null; save(); go('#/goals'); break;
+    case 'cancelgoal': goalEdit = null; break;
+    case 'unitpref': db.settings.unit = t.dataset.u; save(); render(); break;
+    case 'export': await exportData(); break;
+    case 'reset':
+      if (!confirm('Reset everything to the originally imported data? Workouts you logged in the app will be lost (export a backup first).')) return;
+      db = fresh(); save(); toast('Reset done'); render(); break;
+    case 'pclose': closePicker(); break;
+    case 'pnew': { const name = pickQ; closePicker(); go('#/edit/new?name=' + encodeURIComponent(name)); break; }
+  }
+});
+function syncGoalFields() {
+  const n = document.getElementById('gname'); if (!n) return;
+  goalEdit.name = n.value; goalEdit.target = Math.max(1, parseInt(document.getElementById('gtarget').value, 10) || 1);
+  goalEdit.active = document.getElementById('gactive').checked;
+}
+
+let saveTimer = null;
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.id === 'pq') { pickQ = t.value; renderPicker(true); return; }
+  if (t.id === 'exq') { exFilter.q = t.value; const pos = t.selectionStart; render(); const n = document.getElementById('exq'); n.focus(); n.setSelectionRange(pos, pos); return; }
+  const s = currentSession(); if (!s) return;
+  if (t.dataset.sf) { s[t.dataset.sf] = t.value; }
+  else if (t.dataset.f) {
+    const en = s.entries[Number(t.dataset.ei)];
+    if (t.dataset.f === 'note') en.note = t.value;
+    else {
+      const v = t.value.trim().replace(',', '.'); const st = en.sets[Number(t.dataset.si)];
+      st[t.dataset.f] = v === '' ? null : (isNaN(Number(v)) ? v : Number(v));
+    }
+  } else return;
+  clearTimeout(saveTimer); saveTimer = setTimeout(save, 300);
+});
+document.addEventListener('change', (ev) => {
+  const t = ev.target; const s = currentSession();
+  if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); return; }
+  if (t.dataset.sf === 'type' && s) { s.type = t.value; save(); return; }
+  if (t.dataset.sf === 'date' && s) { s.date = t.value || s.date; save(); return; }
+  if (t.id === 'importfile' && t.files[0]) importData(t.files[0]);
+});
+document.addEventListener('submit', (ev) => {
+  if (ev.target.id !== 'exform') return; ev.preventDefault();
+  const f = new FormData(ev.target); const id = location.hash.split('/')[2].split('?')[0];
+  const isNew = id === 'new';
+  const ex = isNew ? { id: f.get('name').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + uid().slice(-4) } : exMap()[id];
+  Object.assign(ex, {
+    name: f.get('name').trim(), pl: f.get('pl').trim(), region: f.get('region'), role: f.get('role'), pattern: f.get('pattern').trim(),
+    metric: f.get('metric'), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.getAll('warmupFor'),
+    dayTypes: f.getAll('dayTypes'), note: f.get('note').trim(), active: f.get('active') === 'on', reviewed: f.get('reviewed') === 'on',
+    tags: f.get('cali') === 'on' ? ['calisthenics'] : []
+  });
+  if (isNew) db.exercises.push(ex);
+  db.plan = null; save(); toast('Saved'); go('#/exercise/' + ex.id);
+});
+
+/* ---------------- backup ---------------- */
+async function exportData() {
+  db.settings.lastBackup = new Date().toISOString(); save();
+  const name = `forma-backup-${today()}.json`;
+  const file = new File([JSON.stringify({ app: 'forma', exportedAt: db.settings.lastBackup, data: db })], name, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); render(); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); render();
+}
+function importData(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const j = JSON.parse(r.result); const d = j.data || j;
+      if (!Array.isArray(d.exercises) || !Array.isArray(d.sessions)) throw new Error('bad file');
+      if (!confirm(`Restore backup with ${d.sessions.length} workouts? This replaces the data on this phone.`)) return;
+      db = d; db.settings = db.settings || { unit: 'kg' }; db.goals = db.goals || []; save(); toast('Backup restored'); go('#/today');
+    } catch (e) { toast('That file is not a Forma backup'); }
+  };
+  r.readAsText(file);
+}
+
+render();

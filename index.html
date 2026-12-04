@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Forma">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Forma</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="app"></main>
+<nav id="tabs">
+  <a href="#/today" data-tab="today"><span class="ti">◎</span>Today</a>
+  <a href="#/history" data-tab="history"><span class="ti">☰</span>History</a>
+  <a href="#/exercises" data-tab="exercises"><span class="ti">◫</span>Exercises</a>
+  <a href="#/goals" data-tab="goals"><span class="ti">◷</span>Goals</a>
+  <a href="#/settings" data-tab="settings"><span class="ti">⋯</span>More</a>
+</nav>
+<div id="sheet" hidden></div>
+<div id="toast" hidden></div>
+<script src="seed.js"></script>
+<script src="app.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(console.error));
+  }
+</script>
+</body>
+</html>
