@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -320,7 +320,7 @@ function fillBlock(plan, b, bi, used, usedPatterns, ref) {
 }
 function buildPlan(type, opts) {
   opts = opts || {}; const ref = today();
-  const plan = { date: ref, type, focus: opts.focus || 'both', avoid: opts.avoid || [], skip: opts.skip || [], caliOnly: !!opts.caliOnly && type !== 'cali', blocks: [] };
+  const plan = { date: ref, type, mode: 'suggested', focus: opts.focus || 'both', avoid: opts.avoid || [], skip: opts.skip || [], caliOnly: !!opts.caliOnly && type !== 'cali', blocks: [] };
   const used = new Set(), usedPatterns = new Set();
   const warm = db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(type) && !plan.skip.includes(e.id));
   warm.forEach((e) => used.add(e.id));
@@ -337,18 +337,34 @@ function buildPlan(type, opts) {
       !plan.skip.includes(e.id) && !plan.avoid.includes(e.pattern));
     if (fin) plan.blocks.push({ fmt: 'finisher', label: 'Finisher (optional)', items: [{ exId: fin.id, kind: 'aux', reason: due[fin.id] }] });
   }
+  plan.blocks = plan.blocks.filter((b) => b.items.length);
   return plan;
 }
 function planIds(plan) { return plan.blocks.flatMap((b) => b.items.map((i) => i.exId)); }
+/* Default: an empty plan with just the day's warm-ups. The user adds exercises (or taps "Suggest a workout"). */
+function emptyPlan(type, opts) {
+  opts = opts || {};
+  const warm = db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(type));
+  const blocks = [];
+  if (warm.length) blocks.push({ fmt: 'warm', label: 'Warm-up', items: warm.map((e) => ({ exId: e.id, kind: 'warm', reason: '' })) });
+  blocks.push({ fmt: 'mixed', items: [] });
+  return { date: today(), type, mode: 'empty', focus: opts.focus || 'both', avoid: opts.avoid || [], skip: [],
+    caliOnly: !!opts.caliOnly && type !== 'cali', blocks };
+}
 function rebuildPlan(changes) {
   const p = db.plan || {};
+  if (p.mode !== 'suggested') {
+    if (changes.type && changes.type !== p.type) db.plan = emptyPlan(changes.type, { caliOnly: p.caliOnly });
+    else { if (changes.focus) p.focus = changes.focus; if (changes.avoid) p.avoid = changes.avoid; if ('caliOnly' in changes) p.caliOnly = changes.caliOnly; }
+    save(); return;
+  }
   db.plan = buildPlan(changes.type || p.type, { focus: changes.focus || (changes.type && changes.type !== p.type ? 'both' : p.focus),
     avoid: changes.avoid || (changes.type && changes.type !== p.type ? [] : p.avoid), skip: p.skip || [],
     caliOnly: 'caliOnly' in changes ? changes.caliOnly : p.caliOnly });
   save();
 }
 function currentPlan() {
-  if (!db.plan || db.plan.date !== today() || !db.plan.blocks) { db.plan = buildPlan(suggestType().type); save(); }
+  if (!db.plan || db.plan.date !== today() || !db.plan.blocks) { db.plan = emptyPlan(suggestType().type); save(); }
   return db.plan;
 }
 function swapItem(bi, ii) {
@@ -415,6 +431,7 @@ function blockLabel(b) {
   if (b.fmt === 'skill') return 'Skill work (do first)';
   if (b.pool) return b.label || 'Exercises';
   const p = b.items.filter((i) => i.kind === 'primary').length, a = b.items.length - p;
+  if (p === 0 && a === 0) return 'Exercises';
   if (p === 0) return a === 1 ? 'Auxiliary' : 'Auxiliaries';
   if (p === 1) return a ? (a === 1 ? 'Primary + auxiliary' : 'Primary + auxiliaries') : 'Primary';
   return a ? `${p} primaries + auxiliary` : `${p} primaries`;
@@ -438,7 +455,29 @@ function addToBlock(bi, kind) {
   if (b.fmt === 'primary' || b.fmt === 'pair' || b.fmt === 'aux') b.fmt = 'mixed';
   save();
 }
+/* ＋ Primary / ＋ Auxiliary / ＋ Skill: open the list on that category and add what the user picks */
+function pickIntoBlock(bi, kind) {
+  const cat = kind === 'primary' ? 'primary' : kind === 'skill' ? 'skill' : 'auxiliary';
+  openPicker((id) => {
+    const b = db.plan.blocks[bi]; const e = getEx(id);
+    const it = { exId: id, kind: isPrimaryEx(e) ? 'primary' : 'aux', reason: '' };
+    if (it.kind === 'primary') b.items.splice(b.items.filter((i) => i.kind === 'primary').length, 0, it); else b.items.push(it);
+    if (['primary', 'pair', 'aux'].includes(b.fmt)) b.fmt = 'mixed';
+    db.plan.skip = (db.plan.skip || []).filter((x) => x !== id); save(); rerenderKeepScroll();
+  }, { type: db.plan.type, exclude: planIds(db.plan), cat });
+}
+function removePlanItem(bi, ii) {
+  const bl = db.plan.blocks; const b = bl[bi]; const [it] = b.items.splice(ii, 1);
+  db.plan.skip = (db.plan.skip || []).concat(it.exId);
+  const liftBlocks = bl.filter((x) => x.fmt !== 'warm' && x !== b);
+  if (!b.items.length && b.fmt !== 'warm' && (b.fmt !== 'mixed' || liftBlocks.length)) bl.splice(bi, 1);
+  save();
+}
 function addBlock() {
+  const plan = db.plan; const fin = plan.blocks.findIndex((b) => ['finisher', 'extra'].includes(b.fmt));
+  plan.blocks.splice(fin < 0 ? plan.blocks.length : fin, 0, { fmt: 'mixed', items: [] }); save();
+}
+function addBlockSuggested() {
   const plan = db.plan; const fin = plan.blocks.findIndex((b) => ['finisher', 'extra'].includes(b.fmt));
   const b = { fmt: 'mixed', items: [] }; const at = fin < 0 ? plan.blocks.length : fin;
   plan.blocks.splice(at, 0, b); addToBlock(at, 'primary');
@@ -474,7 +513,7 @@ function slotOptionsHTML(plan, b, it) {
     if (!items.length) return '';
     const label = OPT_GROUPS.find((x) => x[0] === g)[1];
     return `<optgroup label="${label}">${items.map((e) => `<option value="${e.id}" ${e.id === it.exId ? 'selected' : ''}>${esc(e.name)}${due[e.id] ? ' ★' : ''}</option>`).join('')}</optgroup>`;
-  }).join('') + `<option value="__more">More exercises…</option>`;
+  }).join('') + `<option value="__more">More exercises…</option><option value="__remove">✕ Remove from workout</option>`;
 }
 function moveItem(bi, ii, d) {
   const bl = db.plan.blocks; const b = bl[bi]; const j = ii + d;
@@ -596,11 +635,12 @@ function viewToday() {
     h += `<div class="sub" style="margin:6px 4px 2px">Tap movements to leave out today:</div><div class="chips">${pats.map((p) =>
       `<button class="chip ${(plan.avoid || []).includes(p) ? 'on' : ''}" data-act="avoid" data-p="${esc(p)}">${(plan.avoid || []).includes(p) ? '✕ ' : ''}${esc(p)}</button>`).join('')}</div>`;
   }
-  h += `<div class="sub" style="margin:8px 4px 0">Or use this plan: tap a name to change it, ↑↓ to reorder, ✕ to drop it.</div>`;
+  const hasLift = plan.blocks.some((b) => b.fmt !== 'warm' && b.items.length);
+  h += `<div class="sub" style="margin:8px 4px 0">${hasLift ? 'Tap a name to change or remove it. ↑↓ reorders.' : 'Add exercises with ＋ Primary / ＋ Auxiliary, or let the app suggest a workout.'}</div>`;
 
   let letter = 0;
   plan.blocks.forEach((b, bi) => {
-    if (!b.items.length) return; // hide empty blocks
+    if (!b.items.length && b.fmt !== 'mixed') return; // hide empty suggestion blocks
     const isLift = ['skill', 'primary', 'pair', 'aux', 'mixed'].includes(b.fmt);
     const L = isLift || b.fmt === 'finisher' ? String.fromCharCode(65 + letter++) : '';
     const title = b.fmt === 'warm' ? 'Warm-up' : b.fmt === 'finisher' ? `${L} · ${b.label}` : b.fmt === 'extra' ? 'Added' : `${L} · ${blockLabel(b)}`;
@@ -609,6 +649,7 @@ function viewToday() {
       : `<button class="link small" data-act="blockadd" data-bi="${bi}" data-k="primary">＋ Primary</button>
          <button class="link small" data-act="blockadd" data-bi="${bi}" data-k="aux">＋ Auxiliary</button>`) : '';
     h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">${esc(title)}</h3><div class="adders">${adders}</div></div><div class="list">`;
+    if (!b.items.length) h += `<div class="row muted small">Empty. Add a primary or auxiliary.</div>`;
     b.items.forEach((it, ii) => {
       const e = getEx(it.exId);
       const kindLabel = b.fmt === 'warm' ? 'Warm-up' : it.kind === 'primary' ? 'Primary' : e.role === 'skill' ? 'Skill' : e.region === 'core' ? 'Core' : 'Auxiliary';
@@ -619,8 +660,7 @@ function viewToday() {
         <div class="meta" data-act="openex" data-id="${e.id}">${tag}<span class="muted">${esc(e.pattern || '')} ›</span></div>
         ${it.reason && remindersOn() ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
         <div class="mv"><button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="-1" aria-label="Move up">↑</button>
-        <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div>
-        <button class="ibtn" data-act="rm" data-bi="${bi}" data-ii="${ii}" aria-label="Not today">✕</button></div>`;
+        <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div></div>`;
     });
     h += `</div>`;
   });
@@ -628,7 +668,8 @@ function viewToday() {
   h += `<button class="btn" data-act="start">Start workout</button>`;
   const lastSame = [...db.sessions].filter((s) => s.type === plan.type && !s.inProgress).sort((a, b) => b.date.localeCompare(a.date))[0];
   if (lastSame) h += `<button class="btn sec" data-act="repeat" data-sid="${lastSame.id}">Repeat last ${LABEL[plan.type].toLowerCase()} day (${fmtDate(lastSame.date, { day: 'numeric', month: 'short' })})</button>`;
-  h += `<button class="btn sec" data-act="rebuild">Reset suggestions</button>`;
+  h += `<button class="btn sec" data-act="suggest">✨ ${hasLift ? 'Replace with a suggested workout' : 'Suggest a workout for me'}</button>`;
+  if (hasLift) h += `<button class="btn sec" data-act="clearplan">Clear and start empty</button>`;
 
   // ---- Due this week (below; only when goals & reminders are on) ----
   if (remindersOn()) {
@@ -887,7 +928,7 @@ let pickCb = null, pickQ = '', pickCat = 'all', pickCtx = null;
 const PICK_CATS = [['suggested', 'Suggested'], ['primary', 'Primary'], ['auxiliary', 'Auxiliary'], ['skill', 'Skill'],
   ['core', 'Core'], ['cardio', 'Cardio'], ['mobility', 'Mobility'], ['all', 'All']];
 /* ctx (optional): { type: day type, exclude: [exercise ids already chosen] } */
-function openPicker(cb, ctx) { pickCb = cb; pickQ = ''; pickCtx = ctx || null; pickCat = ctx && ctx.type ? 'suggested' : 'all'; renderPicker(); }
+function openPicker(cb, ctx) { pickCb = cb; pickQ = ''; pickCtx = ctx || null; pickCat = (ctx && ctx.cat) || (ctx && ctx.type ? 'suggested' : 'all'); renderPicker(); }
 function closePicker() { const el = document.getElementById('sheet'); el.hidden = true; el.innerHTML = ''; pickCb = null; }
 function pickerList() {
   const ref = today(); const q = pickQ.trim().toLowerCase(); const type = pickCtx && pickCtx.type;
@@ -980,16 +1021,12 @@ document.addEventListener('click', async (ev) => {
       const p = t.dataset.p; const av = new Set(db.plan.avoid || []);
       av.has(p) ? av.delete(p) : av.add(p); rebuildPlan({ avoid: [...av] }); rerenderKeepScroll(); break;
     }
-    case 'rebuild': db.plan = buildPlan(db.plan.type); save(); render(); toast('Suggestions reset'); break;
-    case 'blockadd': addToBlock(Number(t.dataset.bi), t.dataset.k); rerenderKeepScroll(); break;
+    case 'suggest': { const p = db.plan; db.plan = buildPlan(p.type, { focus: p.focus, avoid: p.avoid, caliOnly: p.caliOnly }); save(); rerenderKeepScroll(); toast('Suggested workout filled in'); break; }
+    case 'clearplan': { const p = db.plan; db.plan = emptyPlan(p.type, { focus: p.focus, avoid: p.avoid, caliOnly: p.caliOnly }); save(); rerenderKeepScroll(); break; }
+    case 'blockadd': pickIntoBlock(Number(t.dataset.bi), t.dataset.k); break;
     case 'addblock': addBlock(); rerenderKeepScroll(); break;
     case 'swap': swapItem(Number(t.dataset.bi), Number(t.dataset.ii)); rerenderKeepScroll(); break;
-    case 'rm': {
-      const b = db.plan.blocks[Number(t.dataset.bi)]; const [it] = b.items.splice(Number(t.dataset.ii), 1);
-      db.plan.skip = (db.plan.skip || []).concat(it.exId);
-      if (!b.items.length && ['extra', 'finisher'].includes(b.fmt)) db.plan.blocks.splice(Number(t.dataset.bi), 1);
-      save(); rerenderKeepScroll(); break;
-    }
+    case 'rm': removePlanItem(Number(t.dataset.bi), Number(t.dataset.ii)); rerenderKeepScroll(); break;
     case 'openex': go('#/exercise/' + t.dataset.id); break;
     case 'dueadd': addToPlan(t.dataset.id); rerenderKeepScroll(); toast("Added to today's workout"); break;
     case 'recentmore': recentShowAll = !recentShowAll; rerenderKeepScroll(); break;
@@ -1102,6 +1139,7 @@ document.addEventListener('change', (ev) => {
   const t = ev.target; const s = currentSession();
   if (t.dataset.sel === 'pick') {
     const bi = Number(t.dataset.bi), ii = Number(t.dataset.ii);
+    if (t.value === '__remove') { removePlanItem(bi, ii); rerenderKeepScroll(); toast('Removed'); return; }
     if (t.value === '__more') { openPicker((id) => { setPlanItem(bi, ii, id); rerenderKeepScroll(); }, { type: db.plan.type, exclude: planIds(db.plan) }); rerenderKeepScroll(); return; }
     setPlanItem(bi, ii, t.value); rerenderKeepScroll(); return;
   }
