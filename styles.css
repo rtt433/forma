@@ -138,3 +138,5 @@ a.row { color: inherit; }
 .mv { display: flex; flex-direction: column; }
 .mv .ibtn { padding: 0 6px; font-size: 15px; line-height: 20px; min-width: 30px; }
 .row .meta[data-act] { cursor: pointer; }
+.adders { display: flex; gap: 12px; }
+.adders .link { padding: 6px 0; }
