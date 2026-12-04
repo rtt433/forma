@@ -1,6 +1,6 @@
 // Offline support: serve app files from cache, refresh them in the background.
 // Bump CACHE when releasing so old files are cleaned up.
-const CACHE = 'forma-v4';
+const CACHE = 'forma-v5';
 const FILES = [
   './', 'index.html', 'styles.css', 'app.js', 'seed.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'

@@ -140,3 +140,4 @@ a.row { color: inherit; }
 .row .meta[data-act] { cursor: pointer; }
 .adders { display: flex; gap: 12px; }
 .adders .link { padding: 6px 0; }
+#tabs a[hidden] { display: none; }

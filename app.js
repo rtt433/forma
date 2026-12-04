@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -94,6 +94,8 @@ function save() {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if (!localStorage.getItem(KEY)) save();
+// After an app update, rebuild today's suggestion so it follows the new rules
+if (db.settings.appVersion !== APP_VERSION) { db.settings.appVersion = APP_VERSION; db.plan = null; save(); }
 
 /* ---------------- dates ---------------- */
 const pad = (n) => String(n).padStart(2, '0');
@@ -220,7 +222,10 @@ function fitsDay(ex, type) {
   return d.includes(type);
 }
 /* Exercises that are due: unmet weekly goals + overdue reminders. Returns {exId: reason}. */
+/* Goals & reminders can be switched off (More → Goals & reminders). Data is kept; nothing is shown or pushed. */
+const remindersOn = () => db.settings.reminders === true;
 function dueMap(type, ref) {
+  if (!remindersOn()) return {};
   const m = {};
   db.goals.filter((g) => g.active !== false).forEach((g) => {
     const st = goalStatus(g, ref); if (st.met) return;
@@ -485,7 +490,7 @@ function moveItem(bi, ii, d) {
 }
 
 /* Days-since is only shown for exercises you track: ones with a reminder or in a weekly goal. */
-function isTracked(e) { return !!e.remindDays || db.goals.some((g) => g.active !== false && g.exIds.includes(e.id)); }
+function isTracked(e) { return remindersOn() && (!!e.remindDays || db.goals.some((g) => g.active !== false && g.exIds.includes(e.id))); }
 let _dueCache = null;
 function dueBadge(id) {
   if (!_dueCache || _dueCache.date !== today() || _dueCache.v !== _idx) _dueCache = { date: today(), v: idx(), m: dueMap(null, today()) };
@@ -612,7 +617,7 @@ function viewToday() {
       h += `<div class="row"><div class="grow">
         <div class="selwrap"><div class="name">${esc(e.name)} <span class="caret">▾</span></div><select class="exsel" data-sel="pick" data-bi="${bi}" data-ii="${ii}" aria-label="Choose exercise">${opts}</select></div>
         <div class="meta" data-act="openex" data-id="${e.id}">${tag}<span class="muted">${esc(e.pattern || '')} ›</span></div>
-        ${it.reason ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
+        ${it.reason && remindersOn() ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
         <div class="mv"><button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="-1" aria-label="Move up">↑</button>
         <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div>
         <button class="ibtn" data-act="rm" data-bi="${bi}" data-ii="${ii}" aria-label="Not today">✕</button></div>`;
@@ -625,7 +630,8 @@ function viewToday() {
   if (lastSame) h += `<button class="btn sec" data-act="repeat" data-sid="${lastSame.id}">Repeat last ${LABEL[plan.type].toLowerCase()} day (${fmtDate(lastSame.date, { day: 'numeric', month: 'short' })})</button>`;
   h += `<button class="btn sec" data-act="rebuild">Reset suggestions</button>`;
 
-  // ---- Due this week (below) ----
+  // ---- Due this week (below; only when goals & reminders are on) ----
+  if (remindersOn()) {
   const goals = db.goals.filter((g) => g.active !== false).map((g) => ({ g, st: goalStatus(g, ref) }));
   const od = overdueList(ref); const inPlan = new Set(planIds(plan));
   const addBtn = (id) => (inPlan.has(id) ? '<span class="badge ok">In plan</span>' : `<button class="ibtn" style="color:var(--blue)" data-act="dueadd" data-id="${id}">＋ Add</button>`);
@@ -642,6 +648,7 @@ function viewToday() {
   });
   if (!goals.length && !od.length) h += `<div class="row muted">Nothing due 🎉</div>`;
   h += `</div>`;
+  }
   const lb = db.settings.lastBackup;
   if (!lb || daysBetween(lb.slice(0, 10), ref) > 14) h += `<div class="card small">💾 ${lb ? `Last backup ${ago(daysBetween(lb.slice(0, 10), ref))}.` : 'No backup yet.'} Your data lives only on this phone — <a href="#/settings">back it up</a>.</div>`;
   return h;
@@ -769,7 +776,7 @@ function viewExercise(id) {
     <div style="margin:8px 0">${badgeFor(e)} <span class="badge">${LABEL[e.region]}</span> <span class="badge">${esc(e.pattern || '')}</span>
     ${(e.warmupFor || []).map((t) => `<span class="badge ok">Warm-up: ${LABEL[t]}</span>`).join(' ')}
     ${isCali(e) ? '<span class="badge ok">🤸 Calisthenics</span>' : ''}
-    ${e.remindDays ? `<span class="badge accent">Remind after ${e.remindDays} d</span>` : ''}${e.reviewed ? '' : ' <span class="badge warn">Not reviewed</span>'}</div>
+    ${e.remindDays && remindersOn() ? `<span class="badge accent">Remind after ${e.remindDays} d</span>` : ''}${e.reviewed ? '' : ' <span class="badge warn">Not reviewed</span>'}</div>
     ${e.note ? `<div class="card small">${esc(e.note)}</div>` : ''}`;
   // stats
   const weighted = h0.map((x) => ({ x: x.date, t: topWeight(x.e) })).filter((p) => p.t).reverse();
@@ -860,7 +867,10 @@ function viewGoal(id) {
 
 function viewSettings() {
   const lb = db.settings.lastBackup;
-  return `<h1>More</h1><h3>Units</h3><div class="seg">${['kg', 'lb'].map((u) => `<button data-act="unitpref" data-u="${u}" class="${db.settings.unit === u ? 'on' : ''}">${u}</button>`).join('')}</div>
+  return `<h1>More</h1><h3>Goals & reminders</h3><div class="list"><div class="row tap" data-act="remtoggle"><div class="grow"><div class="name">Show goals & reminders</div>
+    <div class="meta">${remindersOn() ? 'On: Due list, Goals tab, and goal/reminder nudges in suggestions' : 'Off: your goal and reminder settings are saved, just hidden'}</div></div>
+    <span class="badge ${remindersOn() ? 'ok' : ''}">${remindersOn() ? 'On' : 'Off'}</span></div></div>
+  <h3>Units</h3><div class="seg">${['kg', 'lb'].map((u) => `<button data-act="unitpref" data-u="${u}" class="${db.settings.unit === u ? 'on' : ''}">${u}</button>`).join('')}</div>
   <div class="sub" style="margin:0 4px">Default for new sets and charts. Each set can still be switched between kg and lb.</div>
   <h3>Backup</h3><div class="list">
     <div class="row tap" data-act="export"><div class="grow"><div class="name">Export backup</div><div class="meta">${lb ? 'Last: ' + fmtDate(lb.slice(0, 10)) : 'Never backed up'} · save to Files / iCloud Drive</div></div><span class="chev">›</span></div>
@@ -940,6 +950,7 @@ function render() {
   $app.innerHTML = html;
   const tab = { session: 'history', exercise: 'exercises', edit: 'exercises', goal: 'goals' }[view] || view || 'today';
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  const gt = document.querySelector('#tabs a[data-tab=goals]'); if (gt) gt.hidden = !remindersOn();
   if (view === 'settings' && navigator.storage && navigator.storage.persisted) {
     navigator.storage.persisted().then((p) => { const el = document.getElementById('persist'); if (el) el.textContent = p ? 'storage: persistent' : 'storage: standard'; });
   }
@@ -1046,6 +1057,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'gdel': if (!confirm('Delete this goal?')) return; db.goals = db.goals.filter((x) => x.id !== goalEdit.id); goalEdit = null; save(); go('#/goals'); break;
     case 'cancelgoal': goalEdit = null; break;
+    case 'remtoggle': db.settings.reminders = !remindersOn(); db.plan = null; save(); render(); toast(remindersOn() ? 'Goals & reminders on' : 'Goals & reminders hidden'); break;
     case 'unitpref': db.settings.unit = t.dataset.u; save(); render(); break;
     case 'export': await exportData(); break;
     case 'reset':
