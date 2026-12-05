@@ -1,6 +1,6 @@
 // Offline support. When online, always fetch the newest app files (so updates show up right away);
 // when the network is slow or offline, fall back to the saved copy. Bump CACHE on each release.
-const CACHE = 'forma-v9';
+const CACHE = 'forma-v10';
 const FILES = [
   './', 'index.html', 'styles.css', 'app.js', 'seed.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'
