@@ -150,3 +150,11 @@ a.row { color: inherit; }
 .warmrow { min-height: 46px; padding-top: 6px; padding-bottom: 6px; }
 .warmrow .check { font-size: 16px; }
 .strike { text-decoration: line-through; }
+/* Warm-up rows: reps box + one checkbox per set */
+.wreps { width: 56px; flex: none; text-align: center; padding: 7px 4px; font-size: 16px; }
+.wchecks { display: flex; gap: 6px; flex: none; }
+.wchecks input { width: 26px; height: 26px; accent-color: var(--accent); margin: 0; }
+.mini-seg { display: inline-flex; background: var(--field); border-radius: 8px; padding: 2px; margin-top: 4px; }
+.mini-seg button { border: 0; background: transparent; color: var(--sub); font-size: 13px; padding: 4px 10px; border-radius: 6px; }
+.mini-seg button.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.warmrow .ibtn { min-width: 28px; padding: 6px 4px; }

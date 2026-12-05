@@ -71,7 +71,9 @@ EXERCISES = [
 
     # ---------------- UPPER: shoulder health ----------------
     ("floor_angels", "Floor Angels (lying scapular + hold)", "Anioły na podłodze", U, "warmup", "shoulder health", "reps", None, ["upper", "cali"], ""),
-    ("ext_rot_floor", "Ground External Rotations (side-lying)", "Rotacje zewnętrzne na podłodze", U, "warmup", "shoulder health", "reps", None, ["upper", "cali"], ""),
+    ("ext_rot_warm", "Shoulder External Rotations", "Rotacje zewnętrzne barku", U, "warmup", "shoulder health", "reps", None, ["upper", "cali"], "Ground (side-lying) or standing (band)."),
+    ("wall_press", "Standing Wall Press", "Wyciskanie przy ścianie", U, "warmup", "shoulder health", "reps", None, ["upper"], ""),
+    ("ext_rot_floor", "Ground External Rotations (side-lying)", "Rotacje zewnętrzne na podłodze", U, "prehab", "shoulder health", "reps", None, [], ""),
     ("wrist_prep", "Wrist Prep (circles, rocks, lift-offs)", "Rozgrzewka nadgarstków", U, "warmup", "wrist", "done", None, ["cali"], "Placeholder — for handstand / planche days."),
     ("ext_rot_band_h", "Banded External Rotation (horizontal / 90°)", "Rotacje zewnętrzne z taśmą", U, "prehab", "shoulder health", "reps", None, [], ""),
     ("ext_rot_band_v", "Banded External Rotation (vertical T)", "", U, "prehab", "shoulder health", "reps", None, [], ""),
@@ -83,11 +85,11 @@ EXERCISES = [
     ("wall_screen", "Mobility Wall Screen", "", U, "prehab", "shoulder health", "reps", None, [], ""),
     ("foot_bench_rotation", "Foot-on-Bench Shoulder Rotation", "", U, "prehab", "shoulder health", "reps", None, [], ""),
     ("empty_can", "Empty Can Raise", "Puszka po napoju", U, "prehab", "shoulder health", "reps", None, [], ""),
-    ("tricep_warmup", "Tricep Warm-up (light)", "", U, "warmup", "arms", "done", None, ["upper"], "Placeholder — pick your preferred warm-up."),
-    ("bicep_warmup", "Bicep Warm-up (light)", "", U, "warmup", "arms", "done", None, ["upper"], "Placeholder — pick your preferred warm-up."),
+    ("tricep_warmup", "Tricep Extension Warm-up", "Rozgrzewka tricepsów", U, "warmup", "arms", "reps", None, ["upper"], ""),
+    ("bicep_warmup", "Bicep Cycle Warm-up", "Rozgrzewka bicepsów", U, "warmup", "arms", "reps", None, ["upper"], ""),
 
     # ---------------- LOWER ----------------
-    ("backward_sled", "Backward Sled Drag (or incline walk)", "Sanki tyłem / chodzenie tyłem", L, "warmup", "gait", "done", None, ["lower"], "If no sled: incline walk."),
+    ("backward_sled", "Backward Sled Push (or incline walk)", "Pchanie sań tyłem", L, "warmup", "gait", "done", None, ["lower"], "Warm-up version. If no sled: incline walk."),
     ("bb_hip_thrust", "Barbell Hip Thrust", "Wypychanie bioder ze sztangą", L, "primary", "hinge", "reps", None, [], "You logged this as 'wysunięcie biodrowe'."),
     ("machine_hip_thrust", "Hip Thrust Machine / Belt Thrust", "Wypychanie bioder na maszynie", L, "primary", "hinge", "reps", None, [], "From notes: belt thrust 335 lb × 5 (3)."),
     ("sl_hip_thrust", "Single-leg Hip Thrust (machine)", "Wypychanie bioder jedną nogą", L, "auxiliary", "hinge", "reps", None, [], ""),
@@ -159,13 +161,13 @@ EXERCISES = [
 
     # ---------------- MOBILITY / PT ----------------
     ("squat_hold", "Deep Squat Hold (+ twist)", "Przysiad statyczny i skręt", M, "mobility", "squat", "sec", None, [], "Seconds for holds, reps for twists."),
-    ("hip_90_90", "90/90 Hip Rotations", "Obroty bioder 90/90", M, "mobility", "hip", "reps", None, [], ""),
+    ("hip_90_90", "90/90 Hip Rotations", "Obroty bioder 90/90", M, "mobility", "hip", "reps", None, ["lower"], ""),
     ("hip_90_90_lift", "90/90 with Internal Hip Lift", "", M, "mobility", "hip", "reps", None, [], "PT."),
-    ("fire_hydrant", "Hip Fire Hydrants", "", M, "mobility", "hip", "reps", None, [], "5/5/5 each."),
-    ("ankle_mobility", "Ankle Mobility (knee to wall)", "", M, "mobility", "ankle", "sec", None, [], ""),
+    ("fire_hydrant", "Fire Hydrant Cycle", "Cykl fire hydrant", M, "mobility", "hip", "reps", None, ["lower"], "5/5/5 each."),
+    ("ankle_mobility", "Ankle Stretch (knee to wall)", "Rozciąganie kostki", M, "mobility", "ankle", "sec", None, ["lower"], ""),
     ("calf_stretch", "Calf Stretch", "Rozciąganie łydek", M, "mobility", "ankle", "sec", None, [], ""),
-    ("hip_flexor_stretch", "Hip Flexor Stretch (straight / IR / ER)", "Rozciąganie zginaczy bioder", M, "mobility", "hip", "sec", None, [], "PT: 30 s holds."),
-    ("wgs", "World's Greatest Stretch", "Najlepsze rozciąganie na świecie", M, "mobility", "full body", "reps", None, [], "You wrote 'na święto' (= holiday) — 'na świecie' is 'in the world'."),
+    ("hip_flexor_stretch", "Hip Flexor Stretch", "Rozciąganie zginaczy bioder", M, "mobility", "hip", "sec", None, ["lower"], "PT: straight / IR / ER."),
+    ("wgs", "World's Greatest Stretch", "Najlepsze rozciąganie na świecie", M, "mobility", "full body", "reps", None, ["lower"], "You wrote 'na święto' (= holiday) — 'na świecie' is 'in the world'."),
     ("thoracic_stretch", "Thoracic Stretch", "Rozciąganie odcinka piersiowego", M, "mobility", "spine", "reps", None, [], ""),
     ("pigeon", "Pigeon / Internal Hip Stretch", "Gołąb", M, "mobility", "hip", "sec", None, [], ""),
     ("lunge_ham_stretch", "Lunge & Hamstring Stretch", "", M, "mobility", "hip", "sec", None, [], ""),
@@ -200,3 +202,25 @@ GOALS = [
     {"id": "g_hsw", "name": "Handstand walking", "target": 1, "exIds": ["handstand_walk"]},
     {"id": "g_hsp", "name": "Handstand press", "target": 1, "exIds": ["handstand_press", "floor_press_to_hs"]},
 ]
+
+# Warm-up checklist settings: sets (checkboxes), default reps/time, variants to choose from
+WARM_CONFIG = {
+    "ext_rot_warm": {"warmSets": 2, "warmVariants": ["Ground", "Standing"]},
+    "tricep_warmup": {"warmSets": 2},
+    "bicep_warmup": {"warmSets": 2},
+    "wall_press": {"warmSets": 2},
+    "floor_angels": {"warmSets": 2},
+    "backward_sled": {"warmSets": 1},
+    "hip_90_90": {"warmSets": 1},
+    "fire_hydrant": {"warmSets": 2},
+    "hip_flexor_stretch": {"warmSets": 2, "warmDefault": "20s"},
+    "wgs": {"warmSets": 2},
+    "ankle_mobility": {"warmSets": 2, "warmDefault": "20s"},
+    "wrist_prep": {"warmSets": 1},
+}
+# Default warm-up per day type, in order
+WARM_ORDER = {
+    "upper": ["ext_rot_warm", "tricep_warmup", "bicep_warmup", "wall_press", "floor_angels"],
+    "lower": ["backward_sled", "hip_90_90", "fire_hydrant", "hip_flexor_stretch", "wgs", "ankle_mobility"],
+    "cali": ["ext_rot_warm", "floor_angels", "wrist_prep"],
+}

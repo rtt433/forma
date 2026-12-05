@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -55,7 +55,7 @@ let db = load();
 function fresh() {
   const s = JSON.parse(JSON.stringify(window.SEED));
   return { seedVersion: s.seedVersion, exercises: s.exercises, sessions: s.sessions, goals: s.goals,
-    settings: { unit: 'kg', lastBackup: null }, plan: null };
+    settings: { unit: 'kg', lastBackup: null, warmOrder: s.warmOrder || {} }, plan: null };
 }
 function load() {
   try {
@@ -83,6 +83,19 @@ function migrate(d) {
     const run = d.goals.find((g) => g.id === 'g_run'); if (run && !run.exIds.includes('norwegian_4x4')) run.exIds.push('norwegian_4x4');
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
+  }
+  if (from < 3) {
+    const exv = (id) => d.exercises.find((e) => e.id === id);
+    ['ext_rot_warm', 'wall_press', 'tricep_warmup', 'bicep_warmup', 'backward_sled', 'hip_90_90', 'fire_hydrant',
+      'hip_flexor_stretch', 'wgs', 'ankle_mobility', 'floor_angels', 'wrist_prep', 'ext_rot_floor'].forEach((id) => {
+      const e = exv(id); const se = S.exercises.find((x) => x.id === id); if (!e || !se) return;
+      ['name', 'pl', 'role', 'metric', 'note', 'warmSets', 'warmDefault', 'warmVariants'].forEach((k) => { if (se[k] !== undefined) e[k] = clone(se[k]); });
+    });
+    // the user's warm-up lists replace the old defaults for these day types
+    Object.entries(S.warmOrder || {}).forEach(([t, list]) => d.exercises.forEach((e) => {
+      const w = new Set(e.warmupFor || []); if (list.includes(e.id)) w.add(t); else w.delete(t); e.warmupFor = [...w];
+    }));
+    d.settings.warmOrder = Object.assign({}, d.settings.warmOrder, clone(S.warmOrder || {}));
   }
   d.seedVersion = S.seedVersion; d.plan = null;
   return d;
@@ -112,7 +125,7 @@ function ago(n) { if (n == null) return 'never'; if (n <= 0) return 'today'; if 
 function invalidate() { _idx = null; _ex = null; }
 function exMap() { if (!_ex) { _ex = {}; db.exercises.forEach((e) => { _ex[e.id] = e; }); } return _ex; }
 const getEx = (id) => exMap()[id] || { id, name: id, region: 'core', role: 'auxiliary', metric: 'reps', dayTypes: [], warmupFor: [] };
-function entryHasData(e) { return !!e.done || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
+function entryHasData(e) { return !!e.done || (e.warmChecks || []).some(Boolean) || !!e.reps || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
 const isEasyWork = (ex) => ['warmup', 'prehab', 'mobility'].includes(ex.role); // can be ticked off without logging sets
 /* history per exercise, newest first: [{date, sid, e}] */
 function idx() {
@@ -162,6 +175,10 @@ function fmtSet(s, metric) {
   return r || '—';
 }
 function fmtEntry(e, metric) {
+  if (e.warmChecks) {
+    const c = e.warmChecks.filter(Boolean).length;
+    return `${c}/${e.warmChecks.length} set${e.warmChecks.length === 1 ? '' : 's'}${e.reps ? ` · ${e.reps}` : ''}${e.variant ? ` · ${e.variant}` : ''}`;
+  }
   const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== ''));
   if (!sets.length) return e.raw || (e.done ? '✓ done' : '');
   const parts = []; let prev = null, count = 0;
@@ -452,7 +469,9 @@ function warmupsFor(type) {
 }
 /* Warm-ups are a simple checklist: entries flagged warm (or warm-up exercises) */
 const isWarmEntry = (en) => !!en.warm || getEx(en.exId).role === 'warmup';
-const warmDone = (en) => !!en.done || !!(en.sets && en.sets[0] && en.sets[0].done);
+const warmDone = (en) => (en.warmChecks ? en.warmChecks.length > 0 && en.warmChecks.every(Boolean) : !!en.done || !!(en.sets && en.sets[0] && en.sets[0].done));
+const warmSetsOf = (en) => Math.max(1, getEx(en.exId).warmSets || 1);
+function lastWarm(exId, sid, key) { const x = hist(exId).find((h) => h.sid !== sid && h.e[key]); return x ? x.e[key] : ''; }
 const getSession = (id) => db.sessions.find((s) => s.id === id);
 function defaultUnit(exId) {
   const h = hist(exId);
@@ -765,9 +784,17 @@ function viewSession(id) {
   h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">Warm-up${warmIdx.length ? ` · ${warmIdx.length - warmOpen}/${warmIdx.length}` : ''}</h3>
     <div class="adders">${warmOpen ? '<button class="link small" data-act="warmdone">Check all</button>' : ''}<button class="link small" data-act="warmadd">＋ Add</button></div></div><div class="list">`;
   warmIdx.forEach((i) => {
-    const en = s.entries[i]; const done = warmDone(en);
-    h += `<div class="row warmrow"><label class="grow check" style="padding:0"><input type="checkbox" data-act="wtick" data-ei="${i}" ${done ? 'checked' : ''}>
-      <span class="${done ? 'muted strike' : ''}">${esc(getEx(en.exId).name)}</span></label>
+    const en = s.entries[i]; const ex = getEx(en.exId); const done = warmDone(en);
+    const n = warmSetsOf(en); const checks = en.warmChecks || (en.done ? Array(n).fill(true) : Array(n).fill(false));
+    const variants = ex.warmVariants || [];
+    const variant = en.variant || lastWarm(ex.id, s.id, 'variant') || variants[0] || '';
+    const ph = lastWarm(ex.id, s.id, 'reps') || ex.warmDefault || (ex.metric === 'done' ? '' : 'reps');
+    h += `<div class="row warmrow"><div class="grow">
+        <div class="name ${done ? 'muted strike' : ''}">${esc(ex.name)}</div>
+        ${variants.length ? `<div class="mini-seg">${variants.map((v) => `<button class="${v === variant ? 'on' : ''}" data-act="wvar" data-ei="${i}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
+      </div>
+      ${ex.metric === 'done' ? '' : `<input class="wreps" data-wreps="${i}" value="${esc(en.reps || '')}" placeholder="${esc(ph)}" aria-label="Reps">`}
+      <div class="wchecks">${checks.map((c, k) => `<input type="checkbox" data-act="wset" data-ei="${i}" data-k="${k}" ${c ? 'checked' : ''} aria-label="Set ${k + 1}">`).join('')}</div>
       <button class="ibtn" data-act="warmrm" data-ei="${i}" aria-label="Remove warm-up">✕</button></div>`;
   });
   if (!warmIdx.length) h += `<div class="row muted small">No warm-up yet. Tap ＋ Add.</div>`;
@@ -1174,7 +1201,8 @@ document.addEventListener('click', async (ev) => {
     case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
     case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
-    case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) en.done = true; }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
+    case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) { en.warmChecks = Array(warmSetsOf(en)).fill(true); en.done = true; } }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
+    case 'wvar': { const en = s.entries[ei]; en.variant = t.dataset.v; save(); rerenderKeepScroll(); break; }
     case 'warmrm': s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
     case 'warmadd': openPicker((id) => {
       const last = s.entries.reduce((m, en, i) => (isWarmEntry(en) ? i : m), -1);
@@ -1237,6 +1265,7 @@ document.addEventListener('input', (ev) => {
   if (t.id === 'pq') { pickQ = t.value; renderPicker(true); return; }
   if (t.id === 'exq') { exFilter.q = t.value; const pos = t.selectionStart; render(); const n = document.getElementById('exq'); n.focus(); n.setSelectionRange(pos, pos); return; }
   const s = currentSession(); if (!s) return;
+  if (t.dataset.wreps !== undefined) { s.entries[Number(t.dataset.wreps)].reps = t.value.trim(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); return; }
   if (t.dataset.sf) { s[t.dataset.sf] = t.value; }
   else if (t.dataset.f) {
     const en = s.entries[Number(t.dataset.ei)];
@@ -1265,6 +1294,13 @@ document.addEventListener('change', (ev) => {
     setPlanItem(bi, ii, t.value); rerenderKeepScroll(); return;
   }
   if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); rerenderKeepScroll(); return; }
+  if (t.dataset.act === 'wset' && s) {
+    const en = s.entries[Number(t.dataset.ei)]; const n = warmSetsOf(en);
+    en.warmChecks = en.warmChecks || Array(n).fill(!!en.done);
+    en.warmChecks[Number(t.dataset.k)] = t.checked; en.done = en.warmChecks.every(Boolean);
+    const ex = getEx(en.exId); if ((ex.warmVariants || []).length && !en.variant) en.variant = lastWarm(ex.id, s.id, 'variant') || ex.warmVariants[0];
+    save(); rerenderKeepScroll(); return;
+  }
   if (t.dataset.act === 'wtick' && s) { const en = s.entries[Number(t.dataset.ei)]; en.done = t.checked; if (!t.checked && en.sets) en.sets = en.sets.filter((x) => !x.done); save(); rerenderKeepScroll(); return; }
   if (t.dataset.act === 'edone' && s) { s.entries[Number(t.dataset.ei)].done = t.checked; save(); rerenderKeepScroll(); return; }
   if (t.dataset.sf === 'type' && s) { s.type = t.value; save(); return; }
