@@ -141,3 +141,8 @@ a.row { color: inherit; }
 .adders { display: flex; gap: 12px; }
 .adders .link { padding: 6px 0; }
 #tabs a[hidden] { display: none; }
+/* Grouped exercises in a workout */
+.grp { border-left: 3px solid var(--accent); padding-left: 8px; margin: 14px 0; }
+.grp .ex { margin: 6px 0; }
+.grp-h { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--accent); margin: 0 4px 2px; }
+.nowrap { white-space: nowrap; }

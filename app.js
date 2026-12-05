@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -405,7 +405,30 @@ function addToPlan(id) {
 function newSession(type, list) {
   const s = { id: uid(), date: today(), type, notes: '', inProgress: true,
     entries: list.map((x) => (typeof x === 'string' ? { exId: x, sets: [], note: '' } : { exId: x.exId, block: x.block || '', sets: [], note: '' })) };
+  s.entries.forEach((en, i) => {
+    if (!i) return; const prev = s.entries[i - 1];
+    const sameBlock = en.block && prev.block && en.block[0] === prev.block[0];
+    const bothWarm = getEx(en.exId).role === 'warmup' && getEx(prev.exId).role === 'warmup';
+    if (sameBlock || bothWarm) en.link = true;
+  });
   db.sessions.push(s); save(); return s;
+}
+/* Groups in a workout: an entry with link=true belongs with the one above it. */
+function sessionGroups(s) {
+  const groups = []; let letter = 0;
+  s.entries.forEach((en, i) => { if (i && en.link) groups[groups.length - 1].end = i; else groups.push({ start: i, end: i }); });
+  groups.forEach((g) => {
+    const size = g.end - g.start + 1; if (size < 2) return;
+    const allWarm = s.entries.slice(g.start, g.end + 1).every((en) => getEx(en.exId).role === 'warmup');
+    g.label = allWarm ? 'Warm-up' : String.fromCharCode(65 + letter++);
+  });
+  return groups;
+}
+/* Before taking an entry out of its place, keep the rest of its group together. */
+function detachEntry(s, i) {
+  const x = s.entries[i], next = s.entries[i + 1];
+  if (next && next.link && !x.link) next.link = false;
+  x.link = false;
 }
 const getSession = (id) => db.sessions.find((s) => s.id === id);
 function defaultUnit(exId) {
@@ -706,9 +729,14 @@ function viewSession(id) {
     <div class="field"><label>Notes</label><input data-sf="notes" value="${esc(s.notes)}" placeholder="How did it feel?"></div></div>`;
   const warmOpen = s.entries.filter((en) => getEx(en.exId).role === 'warmup' && !entryHasData(en)).length;
   if (warmOpen) h += `<button class="btn sec" data-act="warmdone">✓ Mark all warm-ups done (${warmOpen})</button>`;
+  const groups = sessionGroups(s); const gOf = {};
+  groups.forEach((g) => { for (let i = g.start; i <= g.end; i++) gOf[i] = g; });
   s.entries.forEach((en, ei) => {
     const ex = getEx(en.exId); const last = hist(en.exId).find((x) => x.sid !== s.id);
-    h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${en.block ? `<span class="badge accent">${esc(en.block)}</span> ` : ''}<b>${esc(ex.name)}</b>
+    const g = gOf[ei]; const inGroup = g.end > g.start;
+    if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h">${g.label === 'Warm-up' ? 'Warm-up' : `Group ${g.label}`} · ${g.end - g.start + 1} exercises</div>`;
+    const pos = inGroup && g.label !== 'Warm-up' ? `<span class="badge accent">${g.label}${ei - g.start + 1}</span> ` : '';
+    h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${pos}<b>${esc(ex.name)}</b>
       <div class="last">${last ? `Last: ${esc(fmtEntry(last.e, ex.metric))}` : ''}${last && ex.note ? '<br>' : ''}${ex.note ? esc(ex.note) : ''}</div></div>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
@@ -735,7 +763,9 @@ function viewSession(id) {
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
         ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}</div>`;
     }
-    h += `<div class="ex-f"><input data-ei="${ei}" data-f="note" value="${esc(en.note)}" placeholder="Note"></div></div>`;
+    h += `<div class="ex-f"><input data-ei="${ei}" data-f="note" value="${esc(en.note)}" placeholder="Note">
+      ${ei > 0 ? `<button class="link small nowrap" data-act="link" data-ei="${ei}">${en.link ? 'Ungroup' : '🔗 Group with above'}</button>` : ''}</div></div>`;
+    if (inGroup && ei === g.end) h += `</div>`;
   });
   if (s.inProgress) {
     const nx = nextSuggestions(s);
@@ -1074,8 +1104,24 @@ document.addEventListener('click', async (ev) => {
     }
     case 'rmset': s.entries[ei].sets.splice(Number(t.dataset.si), 1); save(); rerenderKeepScroll(); break;
     case 'unit': { const st = s.entries[ei].sets[Number(t.dataset.si)]; st.u = (st.u || db.settings.unit) === 'kg' ? 'lb' : 'kg'; save(); t.textContent = st.u; break; }
-    case 'mv': { const d = Number(t.dataset.d); const j = ei + d; if (j < 0 || j >= s.entries.length) return; const [x] = s.entries.splice(ei, 1); s.entries.splice(j, 0, x); save(); rerenderKeepScroll(); break; }
-    case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    case 'mv': {
+      const d = Number(t.dataset.d); const j = ei + d; if (j < 0 || j >= s.entries.length) return;
+      const x = s.entries[ei]; const wasLinked = x.link;
+      // moving within its own group keeps it in the group; otherwise it leaves the group
+      const gs = sessionGroups(s); const g = gs.find((gr) => ei >= gr.start && ei <= gr.end);
+      if (j >= g.start && j <= g.end) {
+        const other = s.entries[j]; [x.link, other.link] = [other.link, x.link];
+        s.entries.splice(ei, 1); s.entries.splice(j, 0, x);
+      } else {
+        // leaving its group: hop over the whole neighbouring group instead of landing inside it
+        const tg = gs.find((gr) => j >= gr.start && j <= gr.end);
+        const at = d < 0 ? tg.start : tg.end;
+        detachEntry(s, ei); s.entries.splice(ei, 1); s.entries.splice(at, 0, x);
+      }
+      save(); rerenderKeepScroll(); break;
+    }
+    case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    case 'link': s.entries[ei].link = !s.entries[ei].link; save(); rerenderKeepScroll(); break;
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
     case 'warmdone': {
       s.entries.forEach((en) => { const ex = getEx(en.exId); if (ex.role !== 'warmup' || entryHasData(en)) return;
