@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.10';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -809,19 +809,28 @@ function viewSession(id) {
     if (isWarmEntry(en)) return; // shown in the warm-up checklist above
     const ex = getEx(en.exId); const last = hist(en.exId).find((x) => x.sid !== s.id);
     const g = gOf[ei]; const inGroup = g.end > g.start;
-    if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h">${g.label === 'Warm-up' ? 'Warm-up' : `Group ${g.label}`} · ${g.end - g.start + 1} exercises</div>`;
+    const members = s.entries.slice(g.start, g.end + 1);
+    // finished group (or single exercise): show a compact summary; tap to open again
+    if (members.every((m) => m.collapsed)) {
+      if (ei !== g.start) return;
+      const title = inGroup ? `Group ${g.label}` : esc(ex.name);
+      h += `<div class="done-card" data-act="gopen" data-ei="${g.start}"><div class="done-h"><span>✓ ${title}</span><span class="link small">Open ›</span></div>
+        ${members.map((m) => { const me = getEx(m.exId); const sum = fmtEntry(m, me.metric);
+          return `<div class="done-line">${inGroup ? `<b>${esc(me.name)}</b> ` : ''}<span class="muted">${esc(sum || 'not logged')}</span></div>`; }).join('')}</div>`;
+      return;
+    }
+    if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h"><span>Group ${g.label} · ${g.end - g.start + 1} exercises</span>
+      <button class="link small" data-act="gdone" data-ei="${ei}">✓ Done</button></div>`;
     const pos = inGroup && g.label !== 'Warm-up' ? `<span class="badge accent">${g.label}${ei - g.start + 1}</span> ` : '';
     h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${pos}<b>${esc(ex.name)}</b>
       <div class="last">${last ? `Last: ${esc(fmtEntry(last.e, ex.metric))}` : ''}${last && ex.note ? '<br>' : ''}${ex.note ? esc(ex.note) : ''}</div></div>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
       <button class="ibtn" data-act="rmentry" data-ei="${ei}" aria-label="Remove">✕</button></div>`;
-    if (ex.metric !== 'done' && isEasyWork(ex)) {
-      h += `<label class="check"><input type="checkbox" data-act="edone" data-ei="${ei}" ${en.done ? 'checked' : ''}> Done</label>`;
-    }
     if (ex.metric === 'done') {
       const done = (en.sets[0] || {}).done;
-      h += `<label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>`;
+      h += `<div class="ex-f"><label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>
+        ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     } else {
       const noW = ex.metric === 'rounds';
       const rl = ex.metric === 'sec' ? 'Sec' : ex.metric === 'rounds' ? 'Rounds' : 'Reps';
@@ -836,10 +845,11 @@ function viewSession(id) {
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
-        ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}</div>`;
+        ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}
+        ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     }
     h += `<div class="ex-f"><input data-ei="${ei}" data-f="note" value="${esc(en.note)}" placeholder="Note">
-      ${ei > 0 ? `<button class="link small nowrap" data-act="link" data-ei="${ei}">${en.link ? 'Ungroup' : '🔗 Group with above'}</button>` : ''}</div></div>`;
+      ${ei > 0 ? `<button class="link small nowrap" data-act="link" data-ei="${ei}">${ei > g.start ? 'Ungroup' : '🔗 Group with above'}</button>` : ''}</div></div>`;
     if (inGroup && ei === g.end) h += `</div>`;
   });
   if (s.inProgress) {
@@ -1204,6 +1214,11 @@ document.addEventListener('click', async (ev) => {
       save(); rerenderKeepScroll(); break;
     }
     case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    case 'gdone': case 'gopen': {
+      const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end);
+      for (let i = g.start; i <= g.end; i++) s.entries[i].collapsed = a === 'gdone';
+      save(); rerenderKeepScroll(); break;
+    }
     case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
     case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) { en.warmChecks = Array(warmSetsOf(en)).fill(true); en.done = true; } }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
