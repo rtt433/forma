@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -323,7 +323,7 @@ function buildPlan(type, opts) {
   opts = opts || {}; const ref = today();
   const plan = { date: ref, type, mode: 'suggested', focus: opts.focus || 'both', avoid: opts.avoid || [], skip: opts.skip || [], caliOnly: !!opts.caliOnly && type !== 'cali', blocks: [] };
   const used = new Set(), usedPatterns = new Set();
-  const warm = db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(type) && !plan.skip.includes(e.id));
+  const warm = warmupsFor(type).filter((e) => !plan.skip.includes(e.id));
   warm.forEach((e) => used.add(e.id));
   if (warm.length) plan.blocks.push({ fmt: 'warm', label: 'Warm-up', items: warm.map((e) => ({ exId: e.id, kind: 'warm', reason: '' })) });
   (BLOCKS[type] || []).forEach((tpl, i) => {
@@ -345,7 +345,7 @@ function planIds(plan) { return plan.blocks.flatMap((b) => b.items.map((i) => i.
 /* Default: an empty plan with just the day's warm-ups. The user adds exercises (or taps "Suggest a workout"). */
 function emptyPlan(type, opts) {
   opts = opts || {};
-  const warm = db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(type));
+  const warm = warmupsFor(type);
   const blocks = [];
   if (warm.length) blocks.push({ fmt: 'warm', label: 'Warm-up', items: warm.map((e) => ({ exId: e.id, kind: 'warm', reason: '' })) });
   blocks.push({ fmt: 'mixed', items: [] });
@@ -404,7 +404,8 @@ function addToPlan(id) {
 }
 function newSession(type, list) {
   const s = { id: uid(), date: today(), type, notes: '', inProgress: true,
-    entries: list.map((x) => (typeof x === 'string' ? { exId: x, sets: [], note: '' } : { exId: x.exId, block: x.block || '', sets: [], note: '' })) };
+    entries: list.map((x) => (typeof x === 'string' ? { exId: x, sets: [], note: '' }
+      : { exId: x.exId, block: x.block || '', ...(x.warm ? { warm: true } : {}), sets: [], note: '' })) };
   s.entries.forEach((en, i) => {
     if (!i) return; const prev = s.entries[i - 1];
     const sameBlock = en.block && prev.block && en.block[0] === prev.block[0];
@@ -418,6 +419,7 @@ function sessionGroups(s) {
   const groups = []; let letter = 0;
   const linked = (en, i) => {
     if (!i) return false;
+    if (isWarmEntry(en) || isWarmEntry(s.entries[i - 1])) return false; // warm-ups live in their own checklist
     if (en.link !== undefined) return en.link;
     // workouts started before grouping existed: use the builder blocks they were started from
     const prev = s.entries[i - 1];
@@ -441,6 +443,16 @@ function detachEntry(s, i) {
   if (next && next.link && !x.link) next.link = false;
   x.link = false;
 }
+/* Default warm-ups for a day type, in the order the user saved them */
+function warmupsFor(type) {
+  const order = ((db.settings.warmOrder || {})[type]) || [];
+  const pos = (id) => { const i = order.indexOf(id); return i < 0 ? 999 : i; };
+  return db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(type))
+    .map((e, i) => ({ e, i })).sort((a, b) => pos(a.e.id) - pos(b.e.id) || a.i - b.i).map((x) => x.e);
+}
+/* Warm-ups are a simple checklist: entries flagged warm (or warm-up exercises) */
+const isWarmEntry = (en) => !!en.warm || getEx(en.exId).role === 'warmup';
+const warmDone = (en) => !!en.done || !!(en.sets && en.sets[0] && en.sets[0].done);
 const getSession = (id) => db.sessions.find((s) => s.id === id);
 function defaultUnit(exId) {
   const h = hist(exId);
@@ -674,7 +686,17 @@ function viewToday() {
   h += `<div class="sub" style="margin:8px 4px 0">${hasLift ? 'Tap a name to change or remove it. ↑↓ reorders.' : 'Add exercises with ＋ Primary / ＋ Auxiliary, or let the app suggest a workout.'}</div>`;
 
   let letter = 0;
+  // Warm-up: a simple list (names only), with ＋ Add and ✕
+  const wbi = plan.blocks.findIndex((b) => b.fmt === 'warm');
+  const wItems = wbi >= 0 ? plan.blocks[wbi].items : [];
+  h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">Warm-up</h3><div class="adders"><button class="link small" data-act="warmaddplan">＋ Add</button></div></div><div class="list">`;
+  wItems.forEach((it, ii) => {
+    h += `<div class="row warmrow"><div class="grow">${esc(getEx(it.exId).name)}</div><button class="ibtn" data-act="rm" data-bi="${wbi}" data-ii="${ii}" aria-label="Remove warm-up">✕</button></div>`;
+  });
+  if (!wItems.length) h += `<div class="row muted small">No warm-up for ${LABEL[plan.type].toLowerCase()} days yet. Tap ＋ Add.</div>`;
+  h += `</div>`;
   plan.blocks.forEach((b, bi) => {
+    if (b.fmt === 'warm') return; // shown above
     if (!b.items.length && b.fmt !== 'mixed') return; // hide empty suggestion blocks
     const isLift = ['skill', 'primary', 'pair', 'aux', 'mixed'].includes(b.fmt);
     const L = isLift || b.fmt === 'finisher' ? String.fromCharCode(65 + letter++) : '';
@@ -738,11 +760,23 @@ function viewSession(id) {
     <div class="list"><div class="field"><label>Date</label><input type="date" data-sf="date" value="${s.date}"></div>
     <div class="field"><label>Type</label><select data-sf="type">${DAY_TYPES.map((t) => `<option value="${t}" ${t === s.type ? 'selected' : ''}>${LABEL[t]}</option>`).join('')}</select></div>
     <div class="field"><label>Notes</label><input data-sf="notes" value="${esc(s.notes)}" placeholder="How did it feel?"></div></div>`;
-  const warmOpen = s.entries.filter((en) => getEx(en.exId).role === 'warmup' && !entryHasData(en)).length;
-  if (warmOpen) h += `<button class="btn sec" data-act="warmdone">✓ Mark all warm-ups done (${warmOpen})</button>`;
+  const warmIdx = s.entries.map((en, i) => (isWarmEntry(en) ? i : -1)).filter((i) => i >= 0);
+  const warmOpen = warmIdx.filter((i) => !warmDone(s.entries[i])).length;
+  h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">Warm-up${warmIdx.length ? ` · ${warmIdx.length - warmOpen}/${warmIdx.length}` : ''}</h3>
+    <div class="adders">${warmOpen ? '<button class="link small" data-act="warmdone">Check all</button>' : ''}<button class="link small" data-act="warmadd">＋ Add</button></div></div><div class="list">`;
+  warmIdx.forEach((i) => {
+    const en = s.entries[i]; const done = warmDone(en);
+    h += `<div class="row warmrow"><label class="grow check" style="padding:0"><input type="checkbox" data-act="wtick" data-ei="${i}" ${done ? 'checked' : ''}>
+      <span class="${done ? 'muted strike' : ''}">${esc(getEx(en.exId).name)}</span></label>
+      <button class="ibtn" data-act="warmrm" data-ei="${i}" aria-label="Remove warm-up">✕</button></div>`;
+  });
+  if (!warmIdx.length) h += `<div class="row muted small">No warm-up yet. Tap ＋ Add.</div>`;
+  h += `</div>`;
+  if (s.inProgress && LIFT_TYPES.includes(s.type)) h += `<button class="link small" data-act="warmsave" style="margin:0 4px">Save this list as my ${LABEL[s.type].toLowerCase()}-day warm-up</button>`;
   const groups = sessionGroups(s); const gOf = {};
   groups.forEach((g) => { for (let i = g.start; i <= g.end; i++) gOf[i] = g; });
   s.entries.forEach((en, ei) => {
+    if (isWarmEntry(en)) return; // shown in the warm-up checklist above
     const ex = getEx(en.exId); const last = hist(en.exId).find((x) => x.sid !== s.id);
     const g = gOf[ei]; const inGroup = g.end > g.start;
     if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h">${g.label === 'Warm-up' ? 'Warm-up' : `Group ${g.label}`} · ${g.end - g.start + 1} exercises</div>`;
@@ -767,7 +801,7 @@ function viewSession(id) {
       en.sets.forEach((st, si) => {
         h += `<div class="set ${noW ? 'noweight' : ''}"><span class="n">${si + 1}</span>
           ${noW ? '' : `<input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="w" value="${st.w ?? ''}" placeholder="BW">
-          <button class="unit" data-act="unit" data-ei="${ei}" data-si="${si}">${st.u || db.settings.unit}</button>`}
+          <button class="unit" data-act="unit" data-ei="${ei}" data-si="${si}" style="${st.w == null || st.w === '' || Number(st.w) === 0 ? 'visibility:hidden' : ''}">${st.u || db.settings.unit}</button>`}
           <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="r" value="${st.r ?? ''}" placeholder="${rl.toLowerCase()}">
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
@@ -1071,6 +1105,11 @@ document.addEventListener('click', async (ev) => {
     case 'suggest': { const p = db.plan; db.plan = buildPlan(p.type, { focus: p.focus, avoid: p.avoid, caliOnly: p.caliOnly }); save(); rerenderKeepScroll(); toast('Suggested workout filled in'); break; }
     case 'clearplan': { const p = db.plan; db.plan = emptyPlan(p.type, { focus: p.focus, avoid: p.avoid, caliOnly: p.caliOnly }); save(); rerenderKeepScroll(); break; }
     case 'blockadd': pickIntoBlock(Number(t.dataset.bi), t.dataset.k); break;
+    case 'warmaddplan': openPicker((id) => {
+      let wb = db.plan.blocks.find((b) => b.fmt === 'warm');
+      if (!wb) { wb = { fmt: 'warm', label: 'Warm-up', items: [] }; db.plan.blocks.unshift(wb); }
+      wb.items.push({ exId: id, kind: 'warm', reason: '' }); save(); rerenderKeepScroll();
+    }, { type: db.plan.type, exclude: planIds(db.plan), cat: 'mobility' }); break;
     case 'addblock': addBlock(); rerenderKeepScroll(); break;
     case 'swap': swapItem(Number(t.dataset.bi), Number(t.dataset.ii)); rerenderKeepScroll(); break;
     case 'rm': removePlanItem(Number(t.dataset.bi), Number(t.dataset.ii)); rerenderKeepScroll(); break;
@@ -1082,7 +1121,7 @@ document.addEventListener('click', async (ev) => {
     case 'freestyle': {
       if (inProgress() && !confirm('A workout is already in progress. Start a new one anyway?')) return;
       const t = db.plan.type;
-      const warm = db.exercises.filter((e) => e.active !== false && (e.warmupFor || []).includes(t)).map((e) => e.id);
+      const warm = warmupsFor(t).map((e) => ({ exId: e.id, warm: true }));
       const ses = newSession(t, warm); ses.freestyle = true; save(); go('#/session/' + ses.id); break;
     }
     case 'avoidtoggle': avoidOpen = !avoidOpen; rerenderKeepScroll(); break;
@@ -1092,7 +1131,7 @@ document.addEventListener('click', async (ev) => {
       db.plan.blocks.forEach((b) => {
         if (!b.items.length) return;
         const L = ['skill', 'primary', 'pair', 'aux', 'mixed', 'finisher'].includes(b.fmt) ? String.fromCharCode(65 + letter++) : '';
-        b.items.forEach((it, ii) => entries.push({ exId: it.exId, block: L ? `${L}${ii + 1}` : '' }));
+        b.items.forEach((it, ii) => entries.push({ exId: it.exId, block: L ? `${L}${ii + 1}` : '', warm: b.fmt === 'warm' }));
       });
       const ses = newSession(db.plan.type, entries); go('#/session/' + ses.id); break;
     }
@@ -1135,10 +1174,22 @@ document.addEventListener('click', async (ev) => {
     case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
     case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
-    case 'warmdone': {
-      s.entries.forEach((en) => { const ex = getEx(en.exId); if (ex.role !== 'warmup' || entryHasData(en)) return;
-        if (ex.metric === 'done') en.sets = [{ done: true }]; else en.done = true; });
-      save(); rerenderKeepScroll(); toast('Warm-ups done'); break;
+    case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) en.done = true; }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
+    case 'warmrm': s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    case 'warmadd': openPicker((id) => {
+      const last = s.entries.reduce((m, en, i) => (isWarmEntry(en) ? i : m), -1);
+      s.entries.splice(last + 1, 0, { exId: id, warm: true, sets: [], note: '' }); save(); rerenderKeepScroll();
+    }, { type: s.type, exclude: s.entries.map((e) => e.exId), cat: 'mobility' }); break;
+    case 'warmsave': {
+      const list = s.entries.filter(isWarmEntry).map((en) => en.exId); const ids = new Set(list); const t2 = s.type;
+      if (!confirm(`Use these ${ids.size} warm-ups for every ${LABEL[t2].toLowerCase()} day from now on?`)) return;
+      db.exercises.forEach((e) => {
+        const w = new Set(e.warmupFor || []);
+        if (ids.has(e.id)) w.add(t2); else w.delete(t2);
+        e.warmupFor = [...w];
+      });
+      db.settings.warmOrder = Object.assign({}, db.settings.warmOrder, { [t2]: list });
+      save(); toast(`Saved as your ${LABEL[t2].toLowerCase()}-day warm-up`); break;
     }
     case 'addnext': s.entries.push({ exId: t.dataset.id, sets: [], note: '' }); save(); rerenderKeepScroll(); toast(`Added ${getEx(t.dataset.id).name}`); break;
     case 'finish': {
@@ -1193,6 +1244,7 @@ document.addEventListener('input', (ev) => {
     else {
       const v = t.value.trim().replace(',', '.'); const st = en.sets[Number(t.dataset.si)];
       st[t.dataset.f] = v === '' ? null : (isNaN(Number(v)) ? v : Number(v));
+      if (t.dataset.f === 'w') { const u = t.nextElementSibling; if (u && u.classList.contains('unit')) u.style.visibility = v === '' || Number(v) === 0 ? 'hidden' : ''; }
     }
   } else return;
   clearTimeout(saveTimer); saveTimer = setTimeout(save, 300);
@@ -1213,6 +1265,7 @@ document.addEventListener('change', (ev) => {
     setPlanItem(bi, ii, t.value); rerenderKeepScroll(); return;
   }
   if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); rerenderKeepScroll(); return; }
+  if (t.dataset.act === 'wtick' && s) { const en = s.entries[Number(t.dataset.ei)]; en.done = t.checked; if (!t.checked && en.sets) en.sets = en.sets.filter((x) => !x.done); save(); rerenderKeepScroll(); return; }
   if (t.dataset.act === 'edone' && s) { s.entries[Number(t.dataset.ei)].done = t.checked; save(); rerenderKeepScroll(); return; }
   if (t.dataset.sf === 'type' && s) { s.type = t.value; save(); return; }
   if (t.dataset.sf === 'date' && s) { s.date = t.value || s.date; save(); return; }
