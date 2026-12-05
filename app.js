@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.10';
+const APP_VERSION = '1.10.1';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -783,8 +783,14 @@ function viewSession(id) {
     <div class="field"><label>Notes</label><input data-sf="notes" value="${esc(s.notes)}" placeholder="How did it feel?"></div></div>`;
   const warmIdx = s.entries.map((en, i) => (isWarmEntry(en) ? i : -1)).filter((i) => i >= 0);
   const warmOpen = warmIdx.filter((i) => !warmDone(s.entries[i])).length;
+  if (s.warmCollapsed && warmIdx.length) {
+    // finished warm-up: compact summary, tap to open again
+    h += `<div class="done-card" data-act="wopen" style="margin-top:14px"><div class="done-h"><span>✓ Warm-up · ${warmIdx.length - warmOpen}/${warmIdx.length}</span><span class="link small">Open ›</span></div>
+      ${warmIdx.map((i) => { const en = s.entries[i]; const me = getEx(en.exId);
+        return `<div class="done-line"><b>${esc(me.name)}</b> <span class="muted">${esc(fmtEntry(en, me.metric) || (warmDone(en) ? '✓' : 'not done'))}</span></div>`; }).join('')}</div>`;
+  } else {
   h += `<div class="top-actions" style="margin-top:14px"><h3 style="margin:0 4px">Warm-up${warmIdx.length ? ` · ${warmIdx.length - warmOpen}/${warmIdx.length}` : ''}</h3>
-    <div class="adders">${warmOpen ? '<button class="link small" data-act="warmdone">Check all</button>' : ''}<button class="link small" data-act="warmadd">＋ Add</button></div></div><div class="list">`;
+    <div class="adders">${warmOpen ? '<button class="link small" data-act="warmdone">Check all</button>' : ''}<button class="link small" data-act="warmadd">＋ Add</button>${warmIdx.length ? '<button class="link small" data-act="wcollapse">✓ Done</button>' : ''}</div></div><div class="list">`;
   warmIdx.forEach((i) => {
     const en = s.entries[i]; const ex = getEx(en.exId); const done = warmDone(en);
     const n = warmSetsOf(en); const checks = en.warmChecks || (en.done ? Array(n).fill(true) : Array(n).fill(false));
@@ -803,6 +809,7 @@ function viewSession(id) {
   if (!warmIdx.length) h += `<div class="row muted small">No warm-up yet. Tap ＋ Add.</div>`;
   h += `</div>`;
   if (s.inProgress && LIFT_TYPES.includes(s.type)) h += `<button class="link small" data-act="warmsave" style="margin:0 4px">Save this list as my ${LABEL[s.type].toLowerCase()}-day warm-up</button>`;
+  }
   const groups = sessionGroups(s); const gOf = {};
   groups.forEach((g) => { for (let i = g.start; i <= g.end; i++) gOf[i] = g; });
   s.entries.forEach((en, ei) => {
@@ -1222,6 +1229,8 @@ document.addEventListener('click', async (ev) => {
     case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
     case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) { en.warmChecks = Array(warmSetsOf(en)).fill(true); en.done = true; } }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
+    case 'wcollapse': s.warmCollapsed = true; save(); rerenderKeepScroll(); break;
+    case 'wopen': s.warmCollapsed = false; save(); rerenderKeepScroll(); break;
     case 'wvar': { const en = s.entries[ei]; en.variant = t.dataset.v; save(); rerenderKeepScroll(); break; }
     case 'wmv': {
       const wi = s.entries.map((en, i) => (isWarmEntry(en) ? i : -1)).filter((i) => i >= 0);
