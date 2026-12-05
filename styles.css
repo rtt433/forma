@@ -166,3 +166,6 @@ a.row { color: inherit; }
 .done-card { background: var(--card); border-radius: 14px; padding: 10px 14px; margin: 10px 0; border-left: 3px solid var(--ok); cursor: pointer; }
 .done-h { display: flex; justify-content: space-between; align-items: center; font-weight: 700; color: var(--ok); margin-bottom: 2px; }
 .done-line { font-size: 14px; margin-top: 2px; }
+/* Notes grow with their text */
+textarea.autogrow { resize: none; overflow: hidden; line-height: 1.35; min-height: 40px; display: block; }
+.ex-f textarea.autogrow { font-size: 16px; padding: 7px 9px; min-height: 36px; }

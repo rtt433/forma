@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.10.1';
+const APP_VERSION = '1.10.2';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -780,7 +780,7 @@ function viewSession(id) {
     <h1>${s.inProgress ? 'Workout' : esc(fmtDate(s.date))}</h1>
     <div class="list"><div class="field"><label>Date</label><input type="date" data-sf="date" value="${s.date}"></div>
     <div class="field"><label>Type</label><select data-sf="type">${DAY_TYPES.map((t) => `<option value="${t}" ${t === s.type ? 'selected' : ''}>${LABEL[t]}</option>`).join('')}</select></div>
-    <div class="field"><label>Notes</label><input data-sf="notes" value="${esc(s.notes)}" placeholder="How did it feel?"></div></div>`;
+    <div class="field"><label>Notes</label><textarea class="autogrow" rows="1" data-sf="notes" placeholder="How did it feel?">${esc(s.notes)}</textarea></div></div>`;
   const warmIdx = s.entries.map((en, i) => (isWarmEntry(en) ? i : -1)).filter((i) => i >= 0);
   const warmOpen = warmIdx.filter((i) => !warmDone(s.entries[i])).length;
   if (s.warmCollapsed && warmIdx.length) {
@@ -855,7 +855,7 @@ function viewSession(id) {
         ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     }
-    h += `<div class="ex-f"><input data-ei="${ei}" data-f="note" value="${esc(en.note)}" placeholder="Note">
+    h += `<div class="ex-f"><textarea class="autogrow" rows="1" data-ei="${ei}" data-f="note" placeholder="Note">${esc(en.note)}</textarea>
       ${ei > 0 ? `<button class="link small nowrap" data-act="link" data-ei="${ei}">${ei > g.start ? 'Ungroup' : '🔗 Group with above'}</button>` : ''}</div></div>`;
     if (inGroup && ei === g.end) h += `</div>`;
   });
@@ -1099,6 +1099,9 @@ function renderPicker(keepFocus) {
 }
 
 /* ---------------- router ---------------- */
+/* Text boxes that grow with their content */
+function autogrow(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; }
+function autogrowAll() { document.querySelectorAll('textarea.autogrow').forEach(autogrow); }
 function render() {
   const hash = location.hash || '#/today';
   const [path, query] = hash.slice(2).split('?');
@@ -1117,6 +1120,7 @@ function render() {
     default: html = viewToday(params);
   }
   $app.innerHTML = html;
+  autogrowAll();
   const tab = { session: 'history', exercise: 'exercises', edit: 'exercises', goal: 'goals' }[view] || view || 'today';
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   const gt = document.querySelector('#tabs a[data-tab=goals]'); if (gt) gt.hidden = !remindersOn();
@@ -1303,6 +1307,7 @@ document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.id === 'pq') { pickQ = t.value; renderPicker(true); return; }
   if (t.id === 'exq') { exFilter.q = t.value; const pos = t.selectionStart; render(); const n = document.getElementById('exq'); n.focus(); n.setSelectionRange(pos, pos); return; }
+  if (t.classList && t.classList.contains('autogrow')) autogrow(t);
   const s = currentSession(); if (!s) return;
   if (t.dataset.wreps !== undefined) { s.entries[Number(t.dataset.wreps)].reps = t.value.trim(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); return; }
   if (t.dataset.sf) { s[t.dataset.sf] = t.value; }
