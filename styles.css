@@ -158,3 +158,5 @@ a.row { color: inherit; }
 .mini-seg button { border: 0; background: transparent; color: var(--sub); font-size: 13px; padding: 4px 10px; border-radius: 6px; }
 .mini-seg button.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 .warmrow .ibtn { min-width: 28px; padding: 6px 4px; }
+.warmrow .mv .ibtn { min-width: 34px; padding: 1px 6px; font-size: 18px; line-height: 22px; color: var(--text); }
+.warmrow { gap: 8px; }
