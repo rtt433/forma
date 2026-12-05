@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.7.1';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -416,7 +416,15 @@ function newSession(type, list) {
 /* Groups in a workout: an entry with link=true belongs with the one above it. */
 function sessionGroups(s) {
   const groups = []; let letter = 0;
-  s.entries.forEach((en, i) => { if (i && en.link) groups[groups.length - 1].end = i; else groups.push({ start: i, end: i }); });
+  const linked = (en, i) => {
+    if (!i) return false;
+    if (en.link !== undefined) return en.link;
+    // workouts started before grouping existed: use the builder blocks they were started from
+    const prev = s.entries[i - 1];
+    return !!(en.block && prev.block && en.block[0] === prev.block[0]) ||
+      (getEx(en.exId).role === 'warmup' && getEx(prev.exId).role === 'warmup');
+  };
+  s.entries.forEach((en, i) => { if (linked(en, i)) groups[groups.length - 1].end = i; else groups.push({ start: i, end: i }); });
   groups.forEach((g) => {
     const size = g.end - g.start + 1; if (size < 2) return;
     const allWarm = s.entries.slice(g.start, g.end + 1).every((en) => getEx(en.exId).role === 'warmup');
@@ -426,6 +434,9 @@ function sessionGroups(s) {
 }
 /* Before taking an entry out of its place, keep the rest of its group together. */
 function detachEntry(s, i) {
+  // freeze the current grouping as explicit links first, then take entry i out of its group
+  const gs = sessionGroups(s);
+  s.entries.forEach((en, k) => { const g = gs.find((gr) => k >= gr.start && k <= gr.end); en.link = k > g.start; });
   const x = s.entries[i], next = s.entries[i + 1];
   if (next && next.link && !x.link) next.link = false;
   x.link = false;
@@ -1110,6 +1121,7 @@ document.addEventListener('click', async (ev) => {
       // moving within its own group keeps it in the group; otherwise it leaves the group
       const gs = sessionGroups(s); const g = gs.find((gr) => ei >= gr.start && ei <= gr.end);
       if (j >= g.start && j <= g.end) {
+        s.entries.forEach((en, k) => { const gg = gs.find((gr) => k >= gr.start && k <= gr.end); en.link = k > gg.start; });
         const other = s.entries[j]; [x.link, other.link] = [other.link, x.link];
         s.entries.splice(ei, 1); s.entries.splice(j, 0, x);
       } else {
@@ -1121,7 +1133,7 @@ document.addEventListener('click', async (ev) => {
       save(); rerenderKeepScroll(); break;
     }
     case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
-    case 'link': s.entries[ei].link = !s.entries[ei].link; save(); rerenderKeepScroll(); break;
+    case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
     case 'warmdone': {
       s.entries.forEach((en) => { const ex = getEx(en.exId); if (ex.role !== 'warmup' || entryHasData(en)) return;
