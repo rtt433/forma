@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.10.2';
+const APP_VERSION = '1.11';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -109,6 +109,17 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 if (!localStorage.getItem(KEY)) save();
 // After an app update, rebuild today's suggestion so it follows the new rules
 if (db.settings.appVersion !== APP_VERSION) { db.settings.appVersion = APP_VERSION; db.plan = null; save(); }
+/* A workout still "in progress" from an earlier day is saved and closed (unlogged exercises dropped). */
+function closeOldWorkouts() {
+  const ref = today(); let n = 0;
+  db.sessions.forEach((s) => {
+    if (!s.inProgress || s.date >= ref) return;
+    s.entries = s.entries.filter((e) => entryHasData(e) || e.note); s.inProgress = false; n++;
+  });
+  if (!n) return 0;
+  db.sessions = db.sessions.filter((s) => s.inProgress || s.entries.length || s.notes);
+  save(); return n;
+}
 
 /* ---------------- dates ---------------- */
 const pad = (n) => String(n).padStart(2, '0');
@@ -472,6 +483,10 @@ const isWarmEntry = (en) => !!en.warm || getEx(en.exId).role === 'warmup';
 const warmDone = (en) => (en.warmChecks ? en.warmChecks.length > 0 && en.warmChecks.every(Boolean) : !!en.done || !!(en.sets && en.sets[0] && en.sets[0].done));
 const warmSetsOf = (en) => Math.max(1, getEx(en.exId).warmSets || 2); // 2 sets unless set otherwise
 function lastWarm(exId, sid, key) { const x = hist(exId).find((h) => h.sid !== sid && h.e[key]); return x ? x.e[key] : ''; }
+function allDone(s) {
+  const work = s.entries.filter((en) => !isWarmEntry(en)); const warm = s.entries.filter(isWarmEntry);
+  return work.length > 0 && work.every((en) => en.collapsed) && (!warm.length || s.warmCollapsed || warm.every(warmDone));
+}
 const getSession = (id) => db.sessions.find((s) => s.id === id);
 function defaultUnit(exId) {
   const h = hist(exId);
@@ -735,7 +750,7 @@ function viewToday() {
       const opts = slotOptionsHTML(plan, b, it);
       h += `<div class="row"><div class="grow">
         <div class="selwrap"><div class="name">${esc(e.name)} <span class="caret">▾</span></div><select class="exsel" data-sel="pick" data-bi="${bi}" data-ii="${ii}" aria-label="Choose exercise">${opts}</select></div>
-        <div class="meta" data-act="openex" data-id="${e.id}">${tag}<span class="muted">${esc(e.pattern || '')} ›</span></div>
+        <div class="meta" data-act="openex" data-id="${e.id}">${tag}<span class="muted">${hist(e.id).length ? `Last: ${esc(fmtEntry(hist(e.id)[0].e, e.metric))}` : esc(e.pattern || '')} ›</span></div>
         ${it.reason && remindersOn() ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
         <div class="mv"><button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="-1" aria-label="Move up">↑</button>
         <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div></div>`;
@@ -778,6 +793,7 @@ function viewSession(id) {
   let h = `<div class="top-actions"><a href="#/${s.inProgress ? 'today' : 'history'}">‹ Back</a>
     ${s.estimated ? '<span class="badge warn">Imported · estimated date</span>' : ''}</div>
     <h1>${s.inProgress ? 'Workout' : esc(fmtDate(s.date))}</h1>
+    ${s.inProgress && allDone(s) ? `<div class="banner">Everything's marked done <button class="link" style="color:#fff;font-weight:700;margin-left:auto" data-act="finish">Finish workout ›</button></div>` : ''}
     <div class="list"><div class="field"><label>Date</label><input type="date" data-sf="date" value="${s.date}"></div>
     <div class="field"><label>Type</label><select data-sf="type">${DAY_TYPES.map((t) => `<option value="${t}" ${t === s.type ? 'selected' : ''}>${LABEL[t]}</option>`).join('')}</select></div>
     <div class="field"><label>Notes</label><textarea class="autogrow" rows="1" data-sf="notes" placeholder="How did it feel?">${esc(s.notes)}</textarea></div></div>`;
@@ -941,12 +957,16 @@ function viewExercise(id) {
   const e = exMap()[id]; if (!e) return `<div class="empty">Exercise not found.</div>`;
   const h0 = hist(id); const unit = db.settings.unit; const ref = today();
   let h = `<div class="top-actions"><a href="javascript:history.back()">‹ Back</a><a href="#/edit/${e.id}">Edit</a></div>
-    <h1 style="font-size:26px">${esc(e.name)}</h1>${e.pl ? `<div class="sub">🇵🇱 ${esc(e.pl)}</div>` : ''}
-    <div style="margin:8px 0">${badgeFor(e)} <span class="badge">${LABEL[e.region]}</span> <span class="badge">${esc(e.pattern || '')}</span>
-    ${(e.warmupFor || []).map((t) => `<span class="badge ok">Warm-up: ${LABEL[t]}</span>`).join(' ')}
-    ${isCali(e) ? '<span class="badge ok">🤸 Calisthenics</span>' : ''}
-    ${e.remindDays && remindersOn() ? `<span class="badge accent">Remind after ${e.remindDays} d</span>` : ''}${e.reviewed ? '' : ' <span class="badge warn">Not reviewed</span>'}</div>
-    ${e.note ? `<div class="card small">${esc(e.note)}</div>` : ''}`;
+    <h1 style="font-size:26px">${esc(e.name)}</h1>${e.pl ? `<div class="sub">🇵🇱 ${esc(e.pl)}</div>` : ''}`;
+  if (h0.length) {
+    const L0 = h0[0];
+    const sets = (L0.e.sets || []).filter((x) => x.done || x.r != null || (x.w != null && x.w !== ''));
+    h += `<h3>Last time · ${fmtDate(L0.date)}</h3><div class="card">
+      ${sets.length ? sets.map((x, i) => `<div class="lastset"><span class="muted">Set ${i + 1}</span><b>${esc(fmtSet(x, e.metric))}</b></div>`).join('')
+        : `<div><b>${esc(fmtEntry(L0.e, e.metric) || '✓')}</b></div>`}
+      ${L0.e.note ? `<div class="small muted" style="margin-top:6px">“${esc(L0.e.note)}”</div>` : ''}</div>`;
+  }
+  if (e.note) h += `<div class="card small">${esc(e.note)}</div>`;
   // stats
   const weighted = h0.map((x) => ({ x: x.date, t: topWeight(x.e) })).filter((p) => p.t).reverse();
   const best = weighted.reduce((b, p) => (!b || p.t.kg > b.t.kg ? p : b), null);
@@ -964,6 +984,10 @@ function viewExercise(id) {
     h += `<a class="row tap" href="#/session/${x.sid}"><div class="grow"><div class="name">${fmtDate(x.date)}${x.s.estimated ? ' <span class="badge">est.</span>' : ''}</div>
       <div class="meta">${esc(fmtEntry(x.e, e.metric))}${x.e.note ? ' — ' + esc(x.e.note) : ''}</div></div><span class="chev">›</span></a>`;
   });
+  h += `</div><div class="sub" style="margin:14px 4px">${LABEL[e.role] || e.role} · ${LABEL[e.region]} · ${esc(e.pattern || '')}${isCali(e) ? ' · 🤸 calisthenics' : ''} · <a href="#/edit/${e.id}">Edit</a></div>`;
+  return h;
+}
+function _unused_viewExerciseTail() {
   return h + `</div>`;
 }
 
@@ -1303,6 +1327,12 @@ function syncGoalFields() {
 }
 
 let saveTimer = null;
+document.addEventListener('focusin', (ev) => {
+  const t = ev.target;
+  if (!t || !(t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && ['text', ''].includes((t.getAttribute('type') || '').toLowerCase())))) return;
+  const toEnd = () => { try { const n = t.value.length; t.setSelectionRange(n, n); } catch (e) { /* not a text field */ } };
+  setTimeout(toEnd, 0); setTimeout(toEnd, 60); // iOS places the caret after focus; move it to the end
+});
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.id === 'pq') { pickQ = t.value; renderPicker(true); return; }
@@ -1390,4 +1420,9 @@ function importData(file) {
   r.readAsText(file);
 }
 
+if (closeOldWorkouts()) setTimeout(() => toast('Your unfinished workout was saved and closed'), 400);
 render();
+// app left open overnight: close yesterday's workout when it comes back to the screen
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && closeOldWorkouts()) { render(); toast('Your unfinished workout was saved and closed'); }
+});
