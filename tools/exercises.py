@@ -210,7 +210,8 @@ WARM_CONFIG = {
     "bicep_warmup": {"warmSets": 2},
     "wall_press": {"warmSets": 2},
     "floor_angels": {"warmSets": 2},
-    "backward_sled": {"warmSets": 1},
+    "backward_sled": {"warmSets": 1, "warmWeight": True},
+    "sled_push": {"weighted": True},  # not a warm-up: weight column next to rounds
     "hip_90_90": {"warmSets": 1},
     "fire_hydrant": {"warmSets": 2},
     "hip_flexor_stretch": {"warmSets": 2, "warmDefault": "20s"},

@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.11';
+const APP_VERSION = '1.12';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -83,6 +83,10 @@ function migrate(d) {
     const run = d.goals.find((g) => g.id === 'g_run'); if (run && !run.exIds.includes('norwegian_4x4')) run.exIds.push('norwegian_4x4');
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
+  }
+  if (from < 4) {
+    const sl = d.exercises.find((e) => e.id === 'backward_sled'); if (sl) sl.warmWeight = true;
+    const sp = d.exercises.find((e) => e.id === 'sled_push'); if (sp) sp.weighted = true;
   }
   if (from < 3) {
     const exv = (id) => d.exercises.find((e) => e.id === id);
@@ -182,16 +186,17 @@ function fmtSet(s, metric) {
   const r = s.r == null || s.r === '' ? '' : (metric === 'sec' ? `${s.r}s` : `${s.r}`);
   const hasW = s.w != null && s.w !== '' && Number(s.w) > 0;
   if (metric === 'rounds' && !hasW) return `${s.r} rounds`;
+  if (hasW && metric === 'rounds') return `${s.w}${s.u ? ' ' + s.u : ''}${r ? ` × ${r} rounds` : ''}`;
   if (hasW) return `${s.w}${s.u ? ' ' + s.u : ''}${r ? ' × ' + r : ''}`;
   return r || '—';
 }
 function fmtEntry(e, metric) {
   if (e.warmChecks) {
     const c = e.warmChecks.filter(Boolean).length;
-    return `${c}/${e.warmChecks.length} set${e.warmChecks.length === 1 ? '' : 's'}${e.reps ? ` · ${e.reps}` : ''}${e.variant ? ` · ${e.variant}` : ''}`;
+    return `${c}/${e.warmChecks.length} set${e.warmChecks.length === 1 ? '' : 's'}${e.w ? ` · ${e.w} ${e.u || db.settings.unit}` : ''}${e.reps ? ` · ${e.reps}` : ''}${e.variant ? ` · ${e.variant}` : ''}`;
   }
   const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== ''));
-  if (!sets.length) return e.raw || (e.done ? '✓ done' : '');
+  if (!sets.length) return e.raw || (e.done ? `✓ done${e.w ? ` · ${e.w} ${e.u || db.settings.unit}` : ''}` : '');
   const parts = []; let prev = null, count = 0;
   const flush = () => { if (prev != null) parts.push(count > 1 ? `${prev} (×${count})` : prev); };
   sets.forEach((s) => { const f = fmtSet(s, metric); if (f === prev) count++; else { flush(); prev = f; count = 1; } });
@@ -481,7 +486,7 @@ function warmupsFor(type) {
 /* Warm-ups are a simple checklist: entries flagged warm (or warm-up exercises) */
 const isWarmEntry = (en) => !!en.warm || getEx(en.exId).role === 'warmup';
 const warmDone = (en) => (en.warmChecks ? en.warmChecks.length > 0 && en.warmChecks.every(Boolean) : !!en.done || !!(en.sets && en.sets[0] && en.sets[0].done));
-const warmSetsOf = (en) => Math.max(1, getEx(en.exId).warmSets || 2); // 2 sets unless set otherwise
+const warmSetsOf = (en) => (en.warmChecks && en.warmChecks.length) || Math.max(1, getEx(en.exId).warmSets || 2); // 2 sets unless set otherwise
 function lastWarm(exId, sid, key) { const x = hist(exId).find((h) => h.sid !== sid && h.e[key]); return x ? x.e[key] : ''; }
 function allDone(s) {
   const work = s.entries.filter((en) => !isWarmEntry(en)); const warm = s.entries.filter(isWarmEntry);
@@ -815,8 +820,10 @@ function viewSession(id) {
     const ph = lastWarm(ex.id, s.id, 'reps') || ex.warmDefault || (ex.metric === 'sec' ? '20s' : 'reps');
     h += `<div class="row warmrow"><div class="grow">
         <div class="name ${done ? 'muted strike' : ''}">${esc(ex.name)}</div>
+        <div class="setctl"><button data-act="wsetadd" data-ei="${i}">＋ set</button>${n > 1 ? `<button data-act="wsetrm" data-ei="${i}">− set</button>` : ''}</div>
         ${variants.length ? `<div class="mini-seg">${variants.map((v) => `<button class="${v === variant ? 'on' : ''}" data-act="wvar" data-ei="${i}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
       </div>
+      ${ex.warmWeight ? `<input class="wreps" inputmode="decimal" data-wweight="${i}" value="${esc(en.w ?? '')}" placeholder="${esc(lastWarm(ex.id, s.id, 'w') ? lastWarm(ex.id, s.id, 'w') + ' ' + db.settings.unit : db.settings.unit)}" aria-label="Weight (${db.settings.unit})"><span class="small muted">${db.settings.unit}</span>` : ''}
       ${ex.metric === 'done' ? '' : `<input class="wreps" data-wreps="${i}" value="${esc(en.reps || '')}" placeholder="${esc(ph)}" aria-label="Reps">`}
       <div class="wchecks">${checks.map((c, k) => `<input type="checkbox" data-act="wset" data-ei="${i}" data-k="${k}" ${c ? 'checked' : ''} aria-label="Set ${k + 1}">`).join('')}</div>
       <div class="mv"><button class="ibtn" data-act="wmv" data-ei="${i}" data-d="-1" aria-label="Move up">↑</button><button class="ibtn" data-act="wmv" data-ei="${i}" data-d="1" aria-label="Move down">↓</button></div>
@@ -855,7 +862,7 @@ function viewSession(id) {
       h += `<div class="ex-f"><label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     } else {
-      const noW = ex.metric === 'rounds';
+      const noW = ex.metric === 'rounds' && !ex.weighted;
       const rl = ex.metric === 'sec' ? 'Sec' : ex.metric === 'rounds' ? 'Rounds' : 'Reps';
       if (en.raw && !en.sets.length) h += `<div class="last">Logged as: ${esc(en.raw)}</div>`;
       if (en.sets.length) h += `<div class="sethead ${noW ? 'noweight' : ''}"><span>Set</span>${noW ? '' : '<span>Weight</span><span></span>'}<span>${rl}</span><span></span></div>`;
@@ -1257,6 +1264,12 @@ document.addEventListener('click', async (ev) => {
     case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
     case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) { en.warmChecks = Array(warmSetsOf(en)).fill(true); en.done = true; } }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
+    case 'wsetadd': case 'wsetrm': {
+      const en = s.entries[ei]; const n = warmSetsOf(en);
+      en.warmChecks = en.warmChecks || Array(n).fill(!!en.done);
+      if (a === 'wsetadd') en.warmChecks.push(false); else if (en.warmChecks.length > 1) en.warmChecks.pop();
+      en.done = en.warmChecks.every(Boolean); save(); rerenderKeepScroll(); break;
+    }
     case 'wcollapse': s.warmCollapsed = true; save(); rerenderKeepScroll(); break;
     case 'wopen': s.warmCollapsed = false; save(); rerenderKeepScroll(); break;
     case 'wvar': { const en = s.entries[ei]; en.variant = t.dataset.v; save(); rerenderKeepScroll(); break; }
@@ -1281,6 +1294,8 @@ document.addEventListener('click', async (ev) => {
       db.exercises.forEach((e) => {
         const w = new Set(e.warmupFor || []);
         if (ids.has(e.id)) w.add(t2); else w.delete(t2);
+        const en = s.entries.find((x) => isWarmEntry(x) && x.exId === e.id);
+        if (en && en.warmChecks && en.warmChecks.length) e.warmSets = en.warmChecks.length;
         e.warmupFor = [...w];
       });
       db.settings.warmOrder = Object.assign({}, db.settings.warmOrder, { [t2]: list });
@@ -1339,6 +1354,11 @@ document.addEventListener('input', (ev) => {
   if (t.id === 'exq') { exFilter.q = t.value; const pos = t.selectionStart; render(); const n = document.getElementById('exq'); n.focus(); n.setSelectionRange(pos, pos); return; }
   if (t.classList && t.classList.contains('autogrow')) autogrow(t);
   const s = currentSession(); if (!s) return;
+  if (t.dataset.wweight !== undefined) {
+    const en = s.entries[Number(t.dataset.wweight)]; const v = t.value.trim().replace(',', '.');
+    en.w = v === '' ? null : (isNaN(Number(v)) ? v : Number(v)); en.u = db.settings.unit;
+    clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); return;
+  }
   if (t.dataset.wreps !== undefined) { s.entries[Number(t.dataset.wreps)].reps = t.value.trim(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); return; }
   if (t.dataset.sf) { s[t.dataset.sf] = t.value; }
   else if (t.dataset.f) {
