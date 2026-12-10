@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.13.1';
+const APP_VERSION = '1.13.2';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -1032,17 +1032,18 @@ function viewEdit(id) {
   const patterns = [...new Set(db.exercises.map((x) => x.pattern).filter(Boolean))].sort();
   return `<div class="top-actions"><a href="javascript:history.back()">Cancel</a></div><h1>${isNew ? 'New exercise' : 'Edit exercise'}</h1>
   <form id="exform"><div class="list">
-    <div class="field"><label>Name</label><input name="name" required value="${esc(e.name)}"></div>
-    <div class="field"><label>Polish name</label><input name="pl" value="${esc(e.pl)}"></div>
+    <div class="field"><label>Name</label><textarea name="name" required class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on">${esc(e.name)}</textarea></div>
+    <div class="field"><label>Polish name</label><textarea name="pl" class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on" lang="pl">${esc(e.pl)}</textarea></div>
     <div class="field"><label>Body region</label><select name="region" onchange="if (this.value === 'cardio') { const m = this.form.metric; if (m && ['reps', 'done'].includes(m.value)) m.value = 'min'; }">${opt(REGIONS, e.region, (x) => LABEL[x])}</select></div>
     <div class="field"><label>Role</label><select name="role">${opt(ROLES, e.role, (x) => LABEL[x])}</select></div>
-    <div class="field"><label>Movement pattern</label><input name="pattern" list="patterns" value="${esc(e.pattern)}"><datalist id="patterns">${patterns.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></div>
+    <div class="field"><label>Movement pattern</label><textarea name="pattern" class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on">${esc(e.pattern)}</textarea>
+      <div class="chips" style="margin-top:6px">${patterns.map((p) => `<button type="button" class="chip small" data-act="pickpattern" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
     <div class="field"><label>Measured in</label><select name="metric">${opt(Object.keys(METRICS), e.metric, (x) => METRICS[x])}</select></div>
   </div><div class="list">
     <div class="field"><label>Remind me if not done in (days) — leave blank for no reminder</label><input name="remindDays" inputmode="numeric" value="${e.remindDays || ''}"></div>
     <div class="field"><label>Always include as a warm-up on</label>${boxes('warmupFor', e.warmupFor || [])}</div>
     <div class="field"><label>Can be suggested on</label>${boxes('dayTypes', e.dayTypes || [])}</div>
-    <div class="field"><label>Notes / cues</label><textarea name="note" rows="2">${esc(e.note)}</textarea></div>
+    <div class="field"><label>Notes / cues</label><textarea name="note" class="autogrow" rows="2" autocomplete="off">${esc(e.note)}</textarea></div>
     <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="active" ${e.active !== false ? 'checked' : ''}> Active (uncheck to archive)</label>
       <label class="check" style="color:var(--text)"><input type="checkbox" name="cali" ${isCali(e) ? 'checked' : ''}> 🤸 Calisthenics</label>
       <label class="check" style="color:var(--text)"><input type="checkbox" name="reviewed" ${e.reviewed ? 'checked' : ''}> Reviewed</label></div>
@@ -1081,7 +1082,7 @@ function viewGoal(id) {
   }
   const g = goalEdit;
   return `<div class="top-actions"><a href="#/goals" data-act="cancelgoal">Cancel</a></div><h1>${g.isNew ? 'New goal' : 'Edit goal'}</h1>
-  <div class="list"><div class="field"><label>Name</label><input id="gname" value="${esc(g.name)}" placeholder="e.g. Sprints"></div>
+  <div class="list"><div class="field"><label>Name</label><textarea id="gname" class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on" placeholder="e.g. Sprints">${esc(g.name)}</textarea></div>
   <div class="field"><label>Times per week</label><input id="gtarget" inputmode="numeric" value="${g.target}"></div>
   <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" id="gactive" ${g.active !== false ? 'checked' : ''}> Active</label></div></div>
   <h3>Exercises that count</h3><div class="list">${g.exIds.map((x, i) => `<div class="row"><div class="grow name">${esc(getEx(x).name)}</div><button class="ibtn" data-act="grm" data-i="${i}">✕</button></div>`).join('') || '<div class="row muted">None yet</div>'}</div>
@@ -1154,6 +1155,7 @@ function renderPicker(keepFocus) {
 }
 
 /* ---------------- router ---------------- */
+const oneLine = (v) => String(v || '').replace(/\s*\n\s*/g, ' ').trim();
 /* Text boxes that grow with their content */
 function autogrow(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; }
 function autogrowAll() { document.querySelectorAll('textarea.autogrow').forEach(autogrow); }
@@ -1355,21 +1357,27 @@ document.addEventListener('click', async (ev) => {
       if (!confirm('Reset everything to the originally imported data? Workouts you logged in the app will be lost (export a backup first).')) return;
       db = fresh(); save(); toast('Reset done'); render(); break;
     case 'pclose': closePicker(); break;
+    case 'pickpattern': { const ta = document.querySelector('textarea[name=pattern]'); if (ta) { ta.value = t.dataset.p; autogrow(ta); } break; }
     case 'pcat': pickCat = t.dataset.c; renderPicker(true); break;
     case 'pnew': { const name = pickQ; closePicker(); go('#/edit/new?name=' + encodeURIComponent(name)); break; }
   }
 });
 function syncGoalFields() {
   const n = document.getElementById('gname'); if (!n) return;
-  goalEdit.name = n.value; goalEdit.target = Math.max(1, parseInt(document.getElementById('gtarget').value, 10) || 1);
+  goalEdit.name = oneLine(n.value); goalEdit.target = Math.max(1, parseInt(document.getElementById('gtarget').value, 10) || 1);
   goalEdit.active = document.getElementById('gactive').checked;
 }
 
 let saveTimer = null;
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.classList && ev.target.classList.contains('oneline')) { ev.preventDefault(); ev.target.blur(); }
+});
 document.addEventListener('focusin', (ev) => {
   const t = ev.target;
   if (!t || !(t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && ['text', ''].includes((t.getAttribute('type') || '').toLowerCase())))) return;
-  const toEnd = () => { try { const n = t.value.length; t.setSelectionRange(n, n); } catch (e) { /* not a text field */ } };
+  const before = t.value;
+  // only before the first keystroke, so fast typing is never interrupted
+  const toEnd = () => { if (t.value !== before || document.activeElement !== t) return; try { const n = t.value.length; t.setSelectionRange(n, n); } catch (e) { /* not a text field */ } };
   setTimeout(toEnd, 0); setTimeout(toEnd, 60); // iOS places the caret after focus; move it to the end
 });
 document.addEventListener('input', (ev) => {
@@ -1431,7 +1439,7 @@ document.addEventListener('submit', (ev) => {
   const isNew = id === 'new';
   const ex = isNew ? { id: f.get('name').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + uid().slice(-4) } : exMap()[id];
   Object.assign(ex, {
-    name: f.get('name').trim(), pl: f.get('pl').trim(), region: f.get('region'), role: f.get('role'), pattern: f.get('pattern').trim(),
+    name: oneLine(f.get('name')), pl: oneLine(f.get('pl')), region: f.get('region'), role: f.get('role'), pattern: oneLine(f.get('pattern')),
     metric: f.get('metric'), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.getAll('warmupFor'),
     dayTypes: f.getAll('dayTypes'), note: f.get('note').trim(), active: f.get('active') === 'on', reviewed: f.get('reviewed') === 'on',
     tags: f.get('cali') === 'on' ? ['calisthenics'] : []
