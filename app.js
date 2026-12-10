@@ -3,12 +3,12 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.12';
+const APP_VERSION = '1.13';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
 const ROLES = ['warmup', 'primary', 'auxiliary', 'skill', 'power', 'prehab', 'conditioning', 'mobility'];
-const METRICS = { reps: 'Reps', sec: 'Seconds', rounds: 'Rounds', done: 'Done ✓' };
+const METRICS = { reps: 'Reps', sec: 'Seconds', min: 'Minutes', rounds: 'Rounds', done: 'Done ✓' };
 const LABEL = {
   upper: 'Upper', lower: 'Lower', cali: 'Calisthenics', full: 'Full body', cardio: 'Cardio', light: 'Light',
   core: 'Core', mobility: 'Mobility', warmup: 'Warm-up', primary: 'Primary', auxiliary: 'Auxiliary',
@@ -83,6 +83,9 @@ function migrate(d) {
     const run = d.goals.find((g) => g.id === 'g_run'); if (run && !run.exIds.includes('norwegian_4x4')) run.exIds.push('norwegian_4x4');
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
+  }
+  if (from < 5) {
+    ['run', 'incline_walk', 'norwegian_4x4'].forEach((id) => { const e = d.exercises.find((x) => x.id === id); if (e && e.metric === 'done') e.metric = 'min'; });
   }
   if (from < 4) {
     const sl = d.exercises.find((e) => e.id === 'backward_sled'); if (sl) sl.warmWeight = true;
@@ -186,6 +189,7 @@ function fmtSet(s, metric) {
   const r = s.r == null || s.r === '' ? '' : (metric === 'sec' ? `${s.r}s` : `${s.r}`);
   const hasW = s.w != null && s.w !== '' && Number(s.w) > 0;
   if (metric === 'rounds' && !hasW) return `${s.r} rounds`;
+  if (metric === 'min' && !hasW) return r ? `${s.r} min` : '—';
   if (hasW && metric === 'rounds') return `${s.w}${s.u ? ' ' + s.u : ''}${r ? ` × ${r} rounds` : ''}`;
   if (hasW) return `${s.w}${s.u ? ' ' + s.u : ''}${r ? ' × ' + r : ''}`;
   return r || '—';
@@ -668,7 +672,7 @@ function entryBrief(en) {
   if (t) s = fmtSet(t.s, ex.metric);
   else {
     const r = Math.max(0, ...(en.sets || []).map((x) => Number(x.r) || 0));
-    if (r) s = ex.metric === 'sec' ? `${r}s` : ex.metric === 'rounds' ? `${r} rounds` : `×${r}`;
+    if (r) s = ex.metric === 'sec' ? `${r}s` : ex.metric === 'min' ? `${r} min` : ex.metric === 'rounds' ? `${r} rounds` : `×${r}`;
   }
   return `${esc(ex.name)}${s ? ` <b>${esc(s)}</b>` : ''}`;
 }
@@ -862,8 +866,8 @@ function viewSession(id) {
       h += `<div class="ex-f"><label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     } else {
-      const noW = ex.metric === 'rounds' && !ex.weighted;
-      const rl = ex.metric === 'sec' ? 'Sec' : ex.metric === 'rounds' ? 'Rounds' : 'Reps';
+      const noW = (ex.metric === 'rounds' && !ex.weighted) || ex.metric === 'min';
+      const rl = ex.metric === 'sec' ? 'Sec' : ex.metric === 'min' ? 'Min' : ex.metric === 'rounds' ? 'Rounds' : 'Reps';
       if (en.raw && !en.sets.length) h += `<div class="last">Logged as: ${esc(en.raw)}</div>`;
       if (en.sets.length) h += `<div class="sethead ${noW ? 'noweight' : ''}"><span>Set</span>${noW ? '' : '<span>Weight</span><span></span>'}<span>${rl}</span><span></span></div>`;
       h += `<div class="sets">`;
@@ -911,33 +915,48 @@ function viewHistory() {
 }
 
 let exFilter = { q: '', region: 'all', review: false };
+/* Warm-up & stretching = warm-ups, stretches/mobility and prehab, whatever body region */
+const isWarmCat = (e) => ['warmup', 'mobility', 'prehab'].includes(e.role) || (e.warmupFor || []).length > 0;
+const WARM_SUBS = [['Warm-ups', (e) => e.role === 'warmup' || ((e.warmupFor || []).length > 0 && e.role !== 'mobility')],
+  ['Stretching & mobility', (e) => e.role === 'mobility'], ['Prehab / joint health', (e) => e.role === 'prehab' && !(e.warmupFor || []).length]];
+const EX_CATS = [['all', 'All'], ['warm', 'Warm-up & stretching'], ['upper', 'Upper'], ['lower', 'Lower'], ['core', 'Core'], ['cardio', 'Cardio']];
 function viewExercises() {
   const ref = today(); const q = exFilter.q.toLowerCase();
+  if (exFilter.region === 'mobility') exFilter.region = 'warm';
   const unreviewed = db.exercises.filter((e) => !e.reviewed).length;
   let h = `<div class="top-actions"><h1>Exercises</h1><button class="link" data-act="newex">＋ New</button></div>
     <input type="search" id="exq" placeholder="Search (English or Polish)" value="${esc(exFilter.q)}">
-    <div class="chips" style="margin-top:8px">${['all'].concat(REGIONS).map((r) =>
-      `<button class="chip ${exFilter.region === r ? 'on' : ''}" data-act="exregion" data-r="${r}">${r === 'all' ? 'All' : LABEL[r]}</button>`).join('')}
+    <div class="chips" style="margin-top:8px">${EX_CATS.map(([k, l]) =>
+      `<button class="chip ${exFilter.region === k ? 'on' : ''}" data-act="exregion" data-r="${k}">${l}</button>`).join('')}
       <button class="chip ${exFilter.cali ? 'on' : ''}" data-act="excali">🤸 Calisthenics</button>
       <button class="chip ${exFilter.review ? 'on' : ''}" data-act="exreview">Needs review (${unreviewed})</button></div>`;
-  const list = db.exercises.filter((e) => (exFilter.region === 'all' || e.region === exFilter.region) &&
-    (!exFilter.review || !e.reviewed) && (!exFilter.cali || isCali(e)) &&
+  const list = db.exercises.filter((e) => (!exFilter.review || !e.reviewed) && (!exFilter.cali || isCali(e)) &&
     (!q || e.name.toLowerCase().includes(q) || (e.pl || '').toLowerCase().includes(q) || (e.pattern || '').includes(q)));
-  REGIONS.forEach((r) => {
-    const inR = list.filter((e) => e.region === r); if (!inR.length) return;
-    const ROLE_ORDER = ['primary', 'power', 'auxiliary', 'skill', 'conditioning', 'prehab', 'warmup', 'mobility'];
-    ROLE_ORDER.forEach((role) => {
-      const grp = inR.filter((e) => e.role === role).sort((a, b) => a.name.localeCompare(b.name)); if (!grp.length) return;
-      h += `<h3>${LABEL[r]} · ${LABEL[role]} (${grp.length})</h3><div class="list">`;
-      grp.forEach((e) => {
-      const ds = daysSince(e.id, ref);
-      h += `<a class="row tap" href="#/exercise/${e.id}"><div class="grow"><div class="name">${esc(e.name)}${e.active === false ? ' <span class="badge">archived</span>' : ''}</div>
-        <div class="meta">${esc(e.pattern || '')}${e.remindDays ? ` · every ${e.remindDays} d` : ''}${isTracked(e) ? ` · ${ago(ds)}` : ''}</div></div><span class="chev">›</span></a>`;
-      });
-      h += `</div>`;
+  const row = (e) => {
+    const ds = daysSince(e.id, ref);
+    return `<a class="row tap" href="#/exercise/${e.id}"><div class="grow"><div class="name">${esc(e.name)}${e.active === false ? ' <span class="badge">archived</span>' : ''}</div>
+      <div class="meta">${esc(e.pattern || '')}${e.remindDays ? ` · every ${e.remindDays} d` : ''}${isTracked(e) ? ` · ${ago(ds)}` : ''}</div></div><span class="chev">›</span></a>`;
+  };
+  const section = (title, items) => {
+    if (!items.length) return '';
+    return `<h3>${title} (${items.length})</h3><div class="list">${items.sort((a, b) => a.name.localeCompare(b.name)).map(row).join('')}</div>`;
+  };
+  let shown = 0;
+  if (exFilter.region === 'all' || exFilter.region === 'warm') {
+    const w = list.filter(isWarmCat); const used = new Set();
+    WARM_SUBS.forEach(([title, f]) => {
+      const items = w.filter((e) => !used.has(e.id) && f(e)); items.forEach((e) => used.add(e.id));
+      h += section(`Warm-up & stretching · ${title}`, items); shown += items.length;
+    });
+  }
+  REGIONS.filter((r) => r !== 'mobility').forEach((r) => {
+    if (exFilter.region !== 'all' && exFilter.region !== r) return;
+    const inR = list.filter((e) => e.region === r && !isWarmCat(e));
+    ['primary', 'power', 'auxiliary', 'skill', 'conditioning'].forEach((role) => {
+      const items = inR.filter((e) => e.role === role); h += section(`${LABEL[r]} · ${LABEL[role]}`, items); shown += items.length;
     });
   });
-  if (!list.length) h += `<div class="empty">No matches.</div>`;
+  if (!shown) h += `<div class="empty">No matches.</div>`;
   return h;
 }
 
@@ -981,9 +1000,10 @@ function viewExercise(id) {
     ${best ? `<div><b>${round1(convert(best.t.kg, 'kg', unit))} ${unit}</b><span>best top set</span></div>` : ''}</div>`;
   if (weighted.length >= 2) {
     h += `<h3>Top set weight</h3>` + chartSVG(weighted.map((p) => ({ x: p.x, y: round1(convert(p.t.kg, 'kg', unit)) })), unit);
-  } else if (e.metric === 'reps' || e.metric === 'sec') {
+  } else if (['reps', 'sec', 'min'].includes(e.metric)) {
     const pts = h0.map((x) => ({ x: x.date, y: Math.max(0, ...(x.e.sets || []).map((s) => Number(s.r) || 0)) })).filter((p) => p.y > 0).reverse();
-    if (pts.length >= 2) h += `<h3>Best set (${e.metric === 'sec' ? 'seconds' : 'reps'})</h3>` + chartSVG(pts, e.metric === 'sec' ? 'sec' : 'reps');
+    const unitName = { sec: ['seconds', 'sec'], min: ['minutes', 'min'], reps: ['reps', 'reps'] }[e.metric];
+    if (pts.length >= 2) h += `<h3>Best set (${unitName[0]})</h3>` + chartSVG(pts, unitName[1]);
   }
   h += `<h3>History</h3><div class="list">`;
   if (!h0.length) h += `<div class="row muted">Not logged yet.</div>`;
@@ -1085,7 +1105,7 @@ function viewSettings() {
 /* ---------------- exercise picker sheet ---------------- */
 let pickCb = null, pickQ = '', pickCat = 'all', pickCtx = null;
 const PICK_CATS = [['suggested', 'Suggested'], ['primary', 'Primary'], ['auxiliary', 'Auxiliary'], ['skill', 'Skill'],
-  ['core', 'Core'], ['cardio', 'Cardio'], ['mobility', 'Mobility'], ['all', 'All']];
+  ['core', 'Core'], ['cardio', 'Cardio'], ['mobility', 'Warm-up & stretching'], ['all', 'All']];
 /* ctx (optional): { type: day type, exclude: [exercise ids already chosen] } */
 function openPicker(cb, ctx) { pickCb = cb; pickQ = ''; pickCtx = ctx || null; pickCat = (ctx && ctx.cat) || (ctx && ctx.type ? 'suggested' : 'all'); renderPicker(); }
 function closePicker() { const el = document.getElementById('sheet'); el.hidden = true; el.innerHTML = ''; pickCb = null; }
@@ -1109,7 +1129,7 @@ function pickerList() {
     skill: (e) => e.role === 'skill',
     core: (e) => e.region === 'core',
     cardio: (e) => e.region === 'cardio',
-    mobility: (e) => ['warmup', 'prehab', 'mobility'].includes(e.role),
+    mobility: (e) => isWarmCat(e),
     all: () => true
   }[pickCat] || (() => true);
   list = list.filter(f);

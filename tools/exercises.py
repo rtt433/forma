@@ -151,11 +151,11 @@ EXERCISES = [
     ("banded_weight_walk", "Banded Weight Walks", "Chodzenie z taśmą", C, "auxiliary", "carry", "reps", None, [], ""),
 
     # ---------------- CARDIO ----------------
-    ("norwegian_4x4", "Norwegian 4x4 (run)", "", K, "conditioning", "running", "done", None, [], "Running: 4 × 4 min hard, 3 min easy. Counts toward the running goal."),
+    ("norwegian_4x4", "Norwegian 4x4 (run)", "", K, "conditioning", "running", "min", None, [], "Running: 4 × 4 min hard, 3 min easy. Counts toward the running goal."),
     ("bike_sprints", "Assault Bike Sprints", "Sprinty na rowerze", K, "conditioning", "sprint", "rounds", None, [], "20 s on / 1 min rest."),
     ("run_sprints", "Sprints (running)", "Sprinty", K, "conditioning", "sprint", "rounds", None, [], "20 s on / 1 min rest."),
-    ("run", "Run", "Bieg", K, "conditioning", "running", "done", None, [], ""),
-    ("incline_walk", "Incline Walk", "Chodzenie pod górę", K, "conditioning", "gait", "done", None, [], ""),
+    ("run", "Run", "Bieg", K, "conditioning", "running", "min", None, [], ""),
+    ("incline_walk", "Incline Walk", "Chodzenie pod górę", K, "conditioning", "gait", "min", None, [], ""),
     ("sled_push", "Sled Push / Pull Intervals", "Pchanie sań", K, "conditioning", "gait", "rounds", None, [], "Forward + backward, 1 min rest."),
     ("double_unders", "Double-unders", "", K, "conditioning", "jump", "reps", None, [], ""),
 
