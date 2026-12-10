@@ -153,11 +153,11 @@ def main():
     sessions = build_sessions(ids)
     goals = [dict(g, active=True) for g in GOALS]
     no_history = "--no-history" in sys.argv
-    seed = {"seedVersion": 5, "warmOrder": WARM_ORDER, "exercises": exercises, "sessions": [] if no_history else sessions, "goals": goals}
+    seed = {"seedVersion": 6, "warmOrder": WARM_ORDER, "exercises": exercises, "sessions": [] if no_history else sessions, "goals": goals}
     # Always also write a one-time "starting data" backup file (app → More → Restore from backup)
     dist = HERE.parent / "dist"; dist.mkdir(exist_ok=True)
     start = {"app": "forma", "exportedAt": "2026-12-04T00:00:00Z",
-             "data": {"seedVersion": 5, "exercises": exercises, "sessions": sessions, "goals": goals,
+             "data": {"seedVersion": 6, "exercises": exercises, "sessions": sessions, "goals": goals,
                       "settings": {"unit": "kg", "lastBackup": None, "warmOrder": WARM_ORDER}, "plan": None}}
     (dist / "forma-starting-data.json").write_text(json.dumps(start, ensure_ascii=False), encoding="utf-8")
     out = HERE.parent / "seed.js"

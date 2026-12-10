@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.13';
+const APP_VERSION = '1.13.1';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -83,6 +83,10 @@ function migrate(d) {
     const run = d.goals.find((g) => g.id === 'g_run'); if (run && !run.exIds.includes('norwegian_4x4')) run.exIds.push('norwegian_4x4');
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
+  }
+  if (from < 6) {
+    // cardio logged as just "done" (incl. exercises the user created) → minutes
+    d.exercises.forEach((e) => { if (e.region === 'cardio' && e.metric === 'done' && !(e.warmupFor || []).length && e.role !== 'warmup') e.metric = 'min'; });
   }
   if (from < 5) {
     ['run', 'incline_walk', 'norwegian_4x4'].forEach((id) => { const e = d.exercises.find((x) => x.id === id); if (e && e.metric === 'done') e.metric = 'min'; });
@@ -1030,7 +1034,7 @@ function viewEdit(id) {
   <form id="exform"><div class="list">
     <div class="field"><label>Name</label><input name="name" required value="${esc(e.name)}"></div>
     <div class="field"><label>Polish name</label><input name="pl" value="${esc(e.pl)}"></div>
-    <div class="field"><label>Body region</label><select name="region">${opt(REGIONS, e.region, (x) => LABEL[x])}</select></div>
+    <div class="field"><label>Body region</label><select name="region" onchange="if (this.value === 'cardio') { const m = this.form.metric; if (m && ['reps', 'done'].includes(m.value)) m.value = 'min'; }">${opt(REGIONS, e.region, (x) => LABEL[x])}</select></div>
     <div class="field"><label>Role</label><select name="role">${opt(ROLES, e.role, (x) => LABEL[x])}</select></div>
     <div class="field"><label>Movement pattern</label><input name="pattern" list="patterns" value="${esc(e.pattern)}"><datalist id="patterns">${patterns.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></div>
     <div class="field"><label>Measured in</label><select name="metric">${opt(Object.keys(METRICS), e.metric, (x) => METRICS[x])}</select></div>
