@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.13.2';
+const APP_VERSION = '1.13.3';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -724,7 +724,7 @@ function viewToday() {
   }
   const regs = REGION_OF[plan.type] || [];
   const pats = [...new Set(db.exercises.filter((e) => e.active !== false && (regs.includes(e.region) || (plan.type !== 'light' && e.region === 'core')) &&
-    !['warmup', 'mobility', 'prehab'].includes(e.role)).map((e) => e.pattern).filter(Boolean))].sort();
+    !['warmup', 'mobility', 'prehab'].includes(e.role)).map((e) => e.pattern).filter((p) => STD_PATTERNS.has(p)))].sort();
   if (pats.length && avoidOpen) {
     h += `<div class="sub" style="margin:6px 4px 2px">Tap movements to leave out today:</div><div class="chips">${pats.map((p) =>
       `<button class="chip ${(plan.avoid || []).includes(p) ? 'on' : ''}" data-act="avoid" data-p="${esc(p)}">${(plan.avoid || []).includes(p) ? '✕ ' : ''}${esc(p)}</button>`).join('')}</div>`;
@@ -1029,7 +1029,7 @@ function viewEdit(id) {
   if (!e) return `<div class="empty">Not found.</div>`;
   const opt = (arr, v, lab) => arr.map((x) => `<option value="${x}" ${x === v ? 'selected' : ''}>${lab ? lab(x) : x}</option>`).join('');
   const boxes = (name, vals) => `<div class="opts">${DAY_TYPES.map((t) => `<label><input type="checkbox" name="${name}" value="${t}" ${vals.includes(t) ? 'checked' : ''}>${LABEL[t]}</label>`).join('')}</div>`;
-  const patterns = [...new Set(db.exercises.map((x) => x.pattern).filter(Boolean))].sort();
+  const patterns = [...STD_PATTERNS].sort();
   return `<div class="top-actions"><a href="javascript:history.back()">Cancel</a></div><h1>${isNew ? 'New exercise' : 'Edit exercise'}</h1>
   <form id="exform"><div class="list">
     <div class="field"><label>Name</label><textarea name="name" required class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on">${esc(e.name)}</textarea></div>
@@ -1156,6 +1156,8 @@ function renderPicker(keepFocus) {
 
 /* ---------------- router ---------------- */
 const oneLine = (v) => String(v || '').replace(/\s*\n\s*/g, ' ').trim();
+/* The standard movement patterns (from the built-in exercise bank), never text typed for one exercise */
+const STD_PATTERNS = new Set((window.SEED.exercises || []).map((e) => e.pattern).filter(Boolean));
 /* Text boxes that grow with their content */
 function autogrow(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; }
 function autogrowAll() { document.querySelectorAll('textarea.autogrow').forEach(autogrow); }
