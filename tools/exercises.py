@@ -215,7 +215,7 @@ WARM_CONFIG = {
     # timed intervals: rounds × work / rest, units per exercise, first-time defaults
     "bike_sprints": {"intervalUnits": {"work": "s", "rest": "s"}, "intervalDefault": {"r": 4, "work": 20, "rest": 60}},
     "run_sprints": {"intervalUnits": {"work": "s", "rest": "s"}, "intervalDefault": {"r": 4, "work": 20, "rest": 60}},
-    "norwegian_4x4": {"intervalUnits": {"work": "min", "rest": "min"}, "intervalDefault": {"r": 4, "work": 4, "rest": 3}},  # not a warm-up: weight column next to rounds
+    "norwegian_4x4": {"intervalUnits": {"work": "min", "rest": "min"}, "intervalDefault": {"r": 4, "work": 4, "rest": 3}, "rateOn": True, "rateUnit": "km/h"},  # not a warm-up: weight column next to rounds
     "hip_90_90": {"warmSets": 1},
     "fire_hydrant": {"warmSets": 2},
     "hip_flexor_stretch": {"warmSets": 2, "warmDefault": "20s"},

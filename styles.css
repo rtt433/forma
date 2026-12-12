@@ -178,3 +178,8 @@ textarea.autogrow { resize: none; overflow: hidden; line-height: 1.35; min-heigh
 .set.iv, .sethead.iv { grid-template-columns: 26px 1fr 1fr 1fr 34px; }
 .sethead.iv span { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .ivu { padding: 2px 7px; font-size: 12px; text-transform: none; color: var(--blue); }
+/* Optional speed / rate column */
+.set.rate, .sethead.rate { grid-template-columns: 26px 1fr 52px 1fr 1fr 34px; }
+.set.noweight.rate, .sethead.noweight.rate { grid-template-columns: 26px 1fr 1fr 34px; }
+.set.iv.rate, .sethead.iv.rate { grid-template-columns: 22px 1fr 1fr 1fr 1fr 30px; gap: 5px; }
+.set.iv.rate input { padding: 9px 2px; }

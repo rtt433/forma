@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.14';
+const APP_VERSION = '1.15';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -84,6 +84,9 @@ function migrate(d) {
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
   }
+  if (from < 8) {
+    const n4 = d.exercises.find((x) => x.id === 'norwegian_4x4'); if (n4) { n4.rateOn = true; n4.rateUnit = n4.rateUnit || 'km/h'; }
+  }
   if (from < 7) {
     const iv = { bike_sprints: [{ work: 's', rest: 's' }, { r: 4, work: 20, rest: 60 }], run_sprints: [{ work: 's', rest: 's' }, { r: 4, work: 20, rest: 60 }],
       norwegian_4x4: [{ work: 'min', rest: 'min' }, { r: 4, work: 4, rest: 3 }] };
@@ -154,7 +157,7 @@ function ago(n) { if (n == null) return 'never'; if (n <= 0) return 'today'; if 
 function invalidate() { _idx = null; _ex = null; }
 function exMap() { if (!_ex) { _ex = {}; db.exercises.forEach((e) => { _ex[e.id] = e; }); } return _ex; }
 const getEx = (id) => exMap()[id] || { id, name: id, region: 'core', role: 'auxiliary', metric: 'reps', dayTypes: [], warmupFor: [] };
-function entryHasData(e) { return !!e.done || (e.sets || []).some((s) => hasIv(s)) || (e.warmChecks || []).some(Boolean) || !!e.reps || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
+function entryHasData(e) { return !!e.done || (e.sets || []).some((s) => hasIv(s) || hasRate(s)) || (e.warmChecks || []).some(Boolean) || !!e.reps || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
 const isEasyWork = (ex) => ['warmup', 'prehab', 'mobility'].includes(ex.role); // can be ticked off without logging sets
 /* history per exercise, newest first: [{date, sid, e}] */
 function idx() {
@@ -196,8 +199,12 @@ const toKg = (w, u) => (u === 'lb' ? w * 0.45359237 : w);
 function convert(w, u, to) { if (w == null || !u || u === to) return w; return to === 'lb' ? w / 0.45359237 : toKg(w, u); }
 const round1 = (x) => Math.round(x * 10) / 10;
 const ivU = (u) => (u === 'min' ? ' min' : 's');
+const hasRate = (s) => s.v != null && s.v !== '';
+const rateTxt = (s) => (hasRate(s) ? ` @ ${s.v}${s.vu ? ' ' + s.vu : ''}` : '');
+const rateUnitOf = (ex) => ex.rateUnit || (ex.region === 'cardio' ? 'km/h' : '');
 const hasIv = (s) => (s.work != null && s.work !== '') || (s.rest != null && s.rest !== '');
-function fmtSet(s, metric) {
+function fmtSet(s, metric) { const t = fmtSet0(s, metric); return t === '—' && hasRate(s) ? rateTxt(s).slice(3) : t + rateTxt(s); }
+function fmtSet0(s, metric) {
   if (s.done) return '✓';
   if (metric === 'intervals') {
     if (!hasIv(s)) return s.r != null && s.r !== '' ? `${s.r} rounds` : '—';
@@ -217,7 +224,7 @@ function fmtEntry(e, metric) {
     const c = e.warmChecks.filter(Boolean).length;
     return `${c}/${e.warmChecks.length} set${e.warmChecks.length === 1 ? '' : 's'}${e.w ? ` · ${e.w} ${e.u || db.settings.unit}` : ''}${e.reps ? ` · ${e.reps}` : ''}${e.variant ? ` · ${e.variant}` : ''}`;
   }
-  const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== '') || hasIv(s));
+  const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== '') || hasIv(s) || hasRate(s));
   if (!sets.length) return e.raw || (e.done ? `✓ done${e.w ? ` · ${e.w} ${e.u || db.settings.unit}` : ''}` : '');
   const parts = []; let prev = null, count = 0;
   const flush = () => { if (prev != null) parts.push(count > 1 ? `${prev} (×${count})` : prev); };
@@ -889,31 +896,37 @@ function viewSession(id) {
       const wu = en.wu || ((en.sets[0] || {}).wu) || (ex.intervalUnits || {}).work || 's';
       const ru = en.ru || ((en.sets[0] || {}).ru) || (ex.intervalUnits || {}).rest || 's';
       const uBtn = (k, u) => `<button class="unit ivu" data-act="ivunit" data-ei="${ei}" data-k="${k}">${u === 'min' ? 'min' : 's'}</button>`;
-      if (en.sets.length) h += `<div class="sethead iv"><span>Set</span><span>Rounds</span><span>Work ${uBtn('wu', wu)}</span><span>Rest ${uBtn('ru', ru)}</span><span></span></div>`;
+      const rc = ex.rateOn ? ' rate' : '';
+      if (en.sets.length) h += `<div class="sethead iv${rc}"><span>Set</span><span>Rounds</span><span>Work ${uBtn('wu', wu)}</span><span>Rest ${uBtn('ru', ru)}</span>${ex.rateOn ? `<span>${esc(rateUnitOf(ex) || 'Rate')}</span>` : ''}<span></span></div>`;
       h += `<div class="sets">`;
       en.sets.forEach((st, si) => {
-        h += `<div class="set iv"><span class="n">${si + 1}</span>
+        h += `<div class="set iv${rc}"><span class="n">${si + 1}</span>
           <input inputmode="numeric" data-ei="${ei}" data-si="${si}" data-f="r" value="${st.r ?? ''}" placeholder="rounds">
           <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="work" value="${st.work ?? ''}" placeholder="${wu === 'min' ? 'min' : 'sec'}">
           <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="rest" value="${st.rest ?? ''}" placeholder="${ru === 'min' ? 'min' : 'sec'}">
+          ${ex.rateOn ? `<input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="v" value="${st.v ?? ''}" placeholder="${esc(rateUnitOf(ex) || 'rate')}">` : ''}
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Interval</button>
+        <button class="link small" data-act="ratetoggle" data-ei="${ei}">${ex.rateOn ? 'Hide speed' : '⚡ Add speed / rate'}</button>
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     } else {
       const noW = (ex.metric === 'rounds' && !ex.weighted) || ex.metric === 'min';
       const rl = ex.metric === 'sec' ? 'Sec' : ex.metric === 'min' ? 'Min' : ex.metric === 'rounds' ? 'Rounds' : 'Reps';
       if (en.raw && !en.sets.length) h += `<div class="last">Logged as: ${esc(en.raw)}</div>`;
-      if (en.sets.length) h += `<div class="sethead ${noW ? 'noweight' : ''}"><span>Set</span>${noW ? '' : '<span>Weight</span><span></span>'}<span>${rl}</span><span></span></div>`;
+      const rc = ex.rateOn ? ' rate' : '';
+      if (en.sets.length) h += `<div class="sethead ${noW ? 'noweight' : ''}${rc}"><span>Set</span>${noW ? '' : '<span>Weight</span><span></span>'}<span>${rl}</span>${ex.rateOn ? `<span>${esc(rateUnitOf(ex) || 'Rate')}</span>` : ''}<span></span></div>`;
       h += `<div class="sets">`;
       en.sets.forEach((st, si) => {
-        h += `<div class="set ${noW ? 'noweight' : ''}"><span class="n">${si + 1}</span>
+        h += `<div class="set ${noW ? 'noweight' : ''}${rc}"><span class="n">${si + 1}</span>
           ${noW ? '' : `<input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="w" value="${st.w ?? ''}" placeholder="BW">
           <button class="unit" data-act="unit" data-ei="${ei}" data-si="${si}" style="${st.w == null || st.w === '' || Number(st.w) === 0 ? 'visibility:hidden' : ''}">${st.u || db.settings.unit}</button>`}
           <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="r" value="${st.r ?? ''}" placeholder="${rl.toLowerCase()}">
+          ${ex.rateOn ? `<input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="v" value="${st.v ?? ''}" placeholder="${esc(rateUnitOf(ex) || 'rate')}">` : ''}
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
+        <button class="link small" data-act="ratetoggle" data-ei="${ei}">${ex.rateOn ? 'Hide speed' : '⚡ Speed / rate'}</button>
         ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     }
@@ -1069,6 +1082,8 @@ function viewEdit(id) {
     <div class="field"><label>Role</label><select name="role">${opt(ROLES, e.role, (x) => LABEL[x])}</select></div>
     <div class="field"><label>Movement pattern</label><textarea name="pattern" class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on">${esc(e.pattern)}</textarea>
       <div class="chips" style="margin-top:6px">${patterns.map((p) => `<button type="button" class="chip small" data-act="pickpattern" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
+    <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="rateOn" ${e.rateOn ? 'checked' : ''}> Track speed / rate</label>
+      <input name="rateUnit" value="${esc(e.rateUnit || '')}" placeholder="Unit, e.g. km/h, mph, rpm, W" autocomplete="off"></div>
     <div class="field"><label>Measured in</label><select name="metric">${opt(Object.keys(METRICS), e.metric, (x) => METRICS[x])}</select></div>
   </div><div class="list">
     <div class="field"><label>Remind me if not done in (days) — leave blank for no reminder</label><input name="remindDays" inputmode="numeric" value="${e.remindDays || ''}"></div>
@@ -1292,19 +1307,24 @@ document.addEventListener('click', async (ev) => {
         const ivRef = (ref && (hasIv(ref) ? ref : null)) || null;
         const b = prev || ivRef || ex.intervalDefault || {};
         const u = ex.intervalUnits || {};
-        en.sets.push({ r: b.r ?? null, work: b.work ?? null, rest: b.rest ?? null,
+        en.sets.push({ r: b.r ?? null, work: b.work ?? null, rest: b.rest ?? null, v: b.v ?? null, vu: b.vu || rateUnitOf(ex),
           wu: en.wu || (prev && prev.wu) || (ivRef && ivRef.wu) || u.work || 's', ru: en.ru || (prev && prev.ru) || (ivRef && ivRef.ru) || u.rest || 's' });
         save(); rerenderKeepScroll(); break;
       }
       const base = prev || ref || {};
-      en.sets.push({ w: base.w ?? null, u: base.u || defaultUnit(en.exId), r: base.r ?? null });
+      en.sets.push({ w: base.w ?? null, u: base.u || defaultUnit(en.exId), r: base.r ?? null, ...(ex.rateOn ? { v: base.v ?? null, vu: base.vu || rateUnitOf(ex) } : {}) });
       save(); rerenderKeepScroll(); break;
     }
     case 'copylast': {
       const en = s.entries[ei]; en.sets = lastSetsFor(en.exId, s.id).filter((x) => !x.done).map((x) => (hasIv(x)
-        ? { r: x.r ?? null, work: x.work, rest: x.rest ?? null, wu: x.wu || 's', ru: x.ru || 's' }
-        : { w: x.w ?? null, u: x.u || defaultUnit(en.exId), r: x.r ?? null }));
+        ? { r: x.r ?? null, work: x.work, rest: x.rest ?? null, wu: x.wu || 's', ru: x.ru || 's', v: x.v ?? null, vu: x.vu }
+        : { w: x.w ?? null, u: x.u || defaultUnit(en.exId), r: x.r ?? null, v: x.v ?? null, vu: x.vu }));
       save(); rerenderKeepScroll(); break;
+    }
+    case 'ratetoggle': {
+      const ex = getEx(s.entries[ei].exId); ex.rateOn = !ex.rateOn;
+      if (ex.rateOn && !ex.rateUnit) ex.rateUnit = rateUnitOf(ex);
+      save(); rerenderKeepScroll(); if (ex.rateOn) toast(`Speed column on for ${ex.name}${ex.rateUnit ? ` (${ex.rateUnit})` : ''}. Change the unit in Edit.`); break;
     }
     case 'ivunit': {
       const en = s.entries[ei]; const k = t.dataset.k; const ex = getEx(en.exId);
@@ -1449,6 +1469,7 @@ document.addEventListener('input', (ev) => {
     else {
       const v = t.value.trim().replace(',', '.'); const st = en.sets[Number(t.dataset.si)];
       st[t.dataset.f] = v === '' ? null : (isNaN(Number(v)) ? v : Number(v));
+      if (t.dataset.f === 'v') st.vu = rateUnitOf(getEx(en.exId));
       if (t.dataset.f === 'w') { const u = t.nextElementSibling; if (u && u.classList.contains('unit')) u.style.visibility = v === '' || Number(v) === 0 ? 'hidden' : ''; }
     }
   } else return;
@@ -1490,7 +1511,7 @@ document.addEventListener('submit', (ev) => {
   const ex = isNew ? { id: f.get('name').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + uid().slice(-4) } : exMap()[id];
   Object.assign(ex, {
     name: oneLine(f.get('name')), pl: oneLine(f.get('pl')), region: f.get('region'), role: f.get('role'), pattern: oneLine(f.get('pattern')),
-    metric: f.get('metric'), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.getAll('warmupFor'),
+    metric: f.get('metric'), rateOn: f.get('rateOn') === 'on', rateUnit: oneLine(f.get('rateUnit')), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.getAll('warmupFor'),
     dayTypes: f.getAll('dayTypes'), note: f.get('note').trim(), active: f.get('active') === 'on', reviewed: f.get('reviewed') === 'on',
     tags: f.get('cali') === 'on' ? ['calisthenics'] : []
   });
