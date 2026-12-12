@@ -151,9 +151,9 @@ EXERCISES = [
     ("banded_weight_walk", "Banded Weight Walks", "Chodzenie z taśmą", C, "auxiliary", "carry", "reps", None, [], ""),
 
     # ---------------- CARDIO ----------------
-    ("norwegian_4x4", "Norwegian 4x4 (run)", "", K, "conditioning", "running", "min", None, [], "Running: 4 × 4 min hard, 3 min easy. Counts toward the running goal."),
-    ("bike_sprints", "Assault Bike Sprints", "Sprinty na rowerze", K, "conditioning", "sprint", "rounds", None, [], "20 s on / 1 min rest."),
-    ("run_sprints", "Sprints (running)", "Sprinty", K, "conditioning", "sprint", "rounds", None, [], "20 s on / 1 min rest."),
+    ("norwegian_4x4", "Norwegian 4x4 (run)", "", K, "conditioning", "running", "intervals", None, [], "Counts toward the running goal."),
+    ("bike_sprints", "Assault Bike Sprints", "Sprinty na rowerze", K, "conditioning", "sprint", "intervals", None, [], ""),
+    ("run_sprints", "Sprints (running)", "Sprinty", K, "conditioning", "sprint", "intervals", None, [], ""),
     ("run", "Run", "Bieg", K, "conditioning", "running", "min", None, [], ""),
     ("incline_walk", "Incline Walk", "Chodzenie pod górę", K, "conditioning", "gait", "min", None, [], ""),
     ("sled_push", "Sled Push / Pull Intervals", "Pchanie sań", K, "conditioning", "gait", "rounds", None, [], "Forward + backward, 1 min rest."),
@@ -211,7 +211,11 @@ WARM_CONFIG = {
     "wall_press": {"warmSets": 2},
     "floor_angels": {"warmSets": 2},
     "backward_sled": {"warmSets": 1, "warmWeight": True},
-    "sled_push": {"weighted": True},  # not a warm-up: weight column next to rounds
+    "sled_push": {"weighted": True},
+    # timed intervals: rounds × work / rest, units per exercise, first-time defaults
+    "bike_sprints": {"intervalUnits": {"work": "s", "rest": "s"}, "intervalDefault": {"r": 4, "work": 20, "rest": 60}},
+    "run_sprints": {"intervalUnits": {"work": "s", "rest": "s"}, "intervalDefault": {"r": 4, "work": 20, "rest": 60}},
+    "norwegian_4x4": {"intervalUnits": {"work": "min", "rest": "min"}, "intervalDefault": {"r": 4, "work": 4, "rest": 3}},  # not a warm-up: weight column next to rounds
     "hip_90_90": {"warmSets": 1},
     "fire_hydrant": {"warmSets": 2},
     "hip_flexor_stretch": {"warmSets": 2, "warmDefault": "20s"},

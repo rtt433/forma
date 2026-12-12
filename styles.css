@@ -174,3 +174,7 @@ textarea.autogrow { resize: none; overflow: hidden; line-height: 1.35; min-heigh
 .setctl { display: flex; gap: 10px; margin-top: 2px; }
 .setctl button { border: 0; background: none; color: var(--blue); font-size: 13px; padding: 2px 0; }
 .field .chip { background: var(--field); font-size: 13px; padding: 5px 10px; }
+/* Intervals: rounds × work / rest */
+.set.iv, .sethead.iv { grid-template-columns: 26px 1fr 1fr 1fr 34px; }
+.sethead.iv span { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.ivu { padding: 2px 7px; font-size: 12px; text-transform: none; color: var(--blue); }

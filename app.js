@@ -3,12 +3,12 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.13.3';
+const APP_VERSION = '1.14';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
 const ROLES = ['warmup', 'primary', 'auxiliary', 'skill', 'power', 'prehab', 'conditioning', 'mobility'];
-const METRICS = { reps: 'Reps', sec: 'Seconds', min: 'Minutes', rounds: 'Rounds', done: 'Done ✓' };
+const METRICS = { reps: 'Reps', sec: 'Seconds', min: 'Minutes', rounds: 'Rounds', intervals: 'Intervals (rounds × work / rest)', done: 'Done ✓' };
 const LABEL = {
   upper: 'Upper', lower: 'Lower', cali: 'Calisthenics', full: 'Full body', cardio: 'Cardio', light: 'Light',
   core: 'Core', mobility: 'Mobility', warmup: 'Warm-up', primary: 'Primary', auxiliary: 'Auxiliary',
@@ -84,6 +84,13 @@ function migrate(d) {
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
   }
+  if (from < 7) {
+    const iv = { bike_sprints: [{ work: 's', rest: 's' }, { r: 4, work: 20, rest: 60 }], run_sprints: [{ work: 's', rest: 's' }, { r: 4, work: 20, rest: 60 }],
+      norwegian_4x4: [{ work: 'min', rest: 'min' }, { r: 4, work: 4, rest: 3 }] };
+    Object.entries(iv).forEach(([id, [units, def]]) => { const e = d.exercises.find((x) => x.id === id); if (e) { e.metric = 'intervals'; e.intervalUnits = units; e.intervalDefault = def; } });
+    ['bike_sprints', 'run_sprints'].forEach((id) => { const e = d.exercises.find((x) => x.id === id); if (e && /20 s on \/ 1 min rest/.test(e.note || '')) e.note = ''; });
+    const n4 = d.exercises.find((x) => x.id === 'norwegian_4x4'); if (n4 && /^Running: 4 × 4 min hard/.test(n4.note || '')) n4.note = 'Counts toward the running goal.';
+  }
   if (from < 6) {
     // cardio logged as just "done" (incl. exercises the user created) → minutes
     d.exercises.forEach((e) => { if (e.region === 'cardio' && e.metric === 'done' && !(e.warmupFor || []).length && e.role !== 'warmup') e.metric = 'min'; });
@@ -147,7 +154,7 @@ function ago(n) { if (n == null) return 'never'; if (n <= 0) return 'today'; if 
 function invalidate() { _idx = null; _ex = null; }
 function exMap() { if (!_ex) { _ex = {}; db.exercises.forEach((e) => { _ex[e.id] = e; }); } return _ex; }
 const getEx = (id) => exMap()[id] || { id, name: id, region: 'core', role: 'auxiliary', metric: 'reps', dayTypes: [], warmupFor: [] };
-function entryHasData(e) { return !!e.done || (e.warmChecks || []).some(Boolean) || !!e.reps || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
+function entryHasData(e) { return !!e.done || (e.sets || []).some((s) => hasIv(s)) || (e.warmChecks || []).some(Boolean) || !!e.reps || (e.sets || []).some((s) => s.done || s.r != null || (s.w != null && s.w !== '')) || !!e.raw; }
 const isEasyWork = (ex) => ['warmup', 'prehab', 'mobility'].includes(ex.role); // can be ticked off without logging sets
 /* history per exercise, newest first: [{date, sid, e}] */
 function idx() {
@@ -188,8 +195,15 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const toKg = (w, u) => (u === 'lb' ? w * 0.45359237 : w);
 function convert(w, u, to) { if (w == null || !u || u === to) return w; return to === 'lb' ? w / 0.45359237 : toKg(w, u); }
 const round1 = (x) => Math.round(x * 10) / 10;
+const ivU = (u) => (u === 'min' ? ' min' : 's');
+const hasIv = (s) => (s.work != null && s.work !== '') || (s.rest != null && s.rest !== '');
 function fmtSet(s, metric) {
   if (s.done) return '✓';
+  if (metric === 'intervals') {
+    if (!hasIv(s)) return s.r != null && s.r !== '' ? `${s.r} rounds` : '—';
+    const n = s.r != null && s.r !== '' ? `${s.r} × ` : '';
+    return `${n}${s.work != null && s.work !== '' ? s.work + ivU(s.wu) : '?'}${s.rest != null && s.rest !== '' ? ` / ${s.rest}${ivU(s.ru)} rest` : ''}`;
+  }
   const r = s.r == null || s.r === '' ? '' : (metric === 'sec' ? `${s.r}s` : `${s.r}`);
   const hasW = s.w != null && s.w !== '' && Number(s.w) > 0;
   if (metric === 'rounds' && !hasW) return `${s.r} rounds`;
@@ -203,7 +217,7 @@ function fmtEntry(e, metric) {
     const c = e.warmChecks.filter(Boolean).length;
     return `${c}/${e.warmChecks.length} set${e.warmChecks.length === 1 ? '' : 's'}${e.w ? ` · ${e.w} ${e.u || db.settings.unit}` : ''}${e.reps ? ` · ${e.reps}` : ''}${e.variant ? ` · ${e.variant}` : ''}`;
   }
-  const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== ''));
+  const sets = (e.sets || []).filter((s) => s.done || s.r != null || (s.w != null && s.w !== '') || hasIv(s));
   if (!sets.length) return e.raw || (e.done ? `✓ done${e.w ? ` · ${e.w} ${e.u || db.settings.unit}` : ''}` : '');
   const parts = []; let prev = null, count = 0;
   const flush = () => { if (prev != null) parts.push(count > 1 ? `${prev} (×${count})` : prev); };
@@ -672,7 +686,9 @@ function nextSuggestions(s, n) {
 /* Recent workouts on Today: last 3 (or 5) finished sessions with each exercise's top set */
 let recentShowAll = false, avoidOpen = false;
 function entryBrief(en) {
-  const ex = getEx(en.exId); const t = topWeight(en); let s = '';
+  const ex = getEx(en.exId);
+  if (ex.metric === 'intervals') { const f = fmtEntry(en, ex.metric); return `${esc(ex.name)}${f ? ` <b>${esc(f)}</b>` : ''}`; }
+  const t = topWeight(en); let s = '';
   if (t) s = fmtSet(t.s, ex.metric);
   else {
     const r = Math.max(0, ...(en.sets || []).map((x) => Number(x.r) || 0));
@@ -868,6 +884,21 @@ function viewSession(id) {
     if (ex.metric === 'done') {
       const done = (en.sets[0] || {}).done;
       h += `<div class="ex-f"><label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>
+        ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
+    } else if (ex.metric === 'intervals') {
+      const wu = en.wu || ((en.sets[0] || {}).wu) || (ex.intervalUnits || {}).work || 's';
+      const ru = en.ru || ((en.sets[0] || {}).ru) || (ex.intervalUnits || {}).rest || 's';
+      const uBtn = (k, u) => `<button class="unit ivu" data-act="ivunit" data-ei="${ei}" data-k="${k}">${u === 'min' ? 'min' : 's'}</button>`;
+      if (en.sets.length) h += `<div class="sethead iv"><span>Set</span><span>Rounds</span><span>Work ${uBtn('wu', wu)}</span><span>Rest ${uBtn('ru', ru)}</span><span></span></div>`;
+      h += `<div class="sets">`;
+      en.sets.forEach((st, si) => {
+        h += `<div class="set iv"><span class="n">${si + 1}</span>
+          <input inputmode="numeric" data-ei="${ei}" data-si="${si}" data-f="r" value="${st.r ?? ''}" placeholder="rounds">
+          <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="work" value="${st.work ?? ''}" placeholder="${wu === 'min' ? 'min' : 'sec'}">
+          <input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="rest" value="${st.rest ?? ''}" placeholder="${ru === 'min' ? 'min' : 'sec'}">
+          <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
+      });
+      h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Interval</button>
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     } else {
       const noW = (ex.metric === 'rounds' && !ex.weighted) || ex.metric === 'min';
@@ -1256,12 +1287,29 @@ document.addEventListener('click', async (ev) => {
     case 'addset': {
       const en = s.entries[ei]; const prev = en.sets[en.sets.length - 1];
       const lastSets = lastSetsFor(en.exId, s.id); const ref = lastSets[en.sets.length] || lastSets[lastSets.length - 1];
+      const ex = getEx(en.exId);
+      if (ex.metric === 'intervals') {
+        const ivRef = (ref && (hasIv(ref) ? ref : null)) || null;
+        const b = prev || ivRef || ex.intervalDefault || {};
+        const u = ex.intervalUnits || {};
+        en.sets.push({ r: b.r ?? null, work: b.work ?? null, rest: b.rest ?? null,
+          wu: en.wu || (prev && prev.wu) || (ivRef && ivRef.wu) || u.work || 's', ru: en.ru || (prev && prev.ru) || (ivRef && ivRef.ru) || u.rest || 's' });
+        save(); rerenderKeepScroll(); break;
+      }
       const base = prev || ref || {};
       en.sets.push({ w: base.w ?? null, u: base.u || defaultUnit(en.exId), r: base.r ?? null });
       save(); rerenderKeepScroll(); break;
     }
     case 'copylast': {
-      const en = s.entries[ei]; en.sets = lastSetsFor(en.exId, s.id).filter((x) => !x.done).map((x) => ({ w: x.w ?? null, u: x.u || defaultUnit(en.exId), r: x.r ?? null }));
+      const en = s.entries[ei]; en.sets = lastSetsFor(en.exId, s.id).filter((x) => !x.done).map((x) => (hasIv(x)
+        ? { r: x.r ?? null, work: x.work, rest: x.rest ?? null, wu: x.wu || 's', ru: x.ru || 's' }
+        : { w: x.w ?? null, u: x.u || defaultUnit(en.exId), r: x.r ?? null }));
+      save(); rerenderKeepScroll(); break;
+    }
+    case 'ivunit': {
+      const en = s.entries[ei]; const k = t.dataset.k; const ex = getEx(en.exId);
+      const cur = en[k] || ((en.sets[0] || {})[k]) || ((ex.intervalUnits || {})[k === 'wu' ? 'work' : 'rest']) || 's';
+      const nu = cur === 'min' ? 's' : 'min'; en[k] = nu; en.sets.forEach((x) => { x[k] = nu; });
       save(); rerenderKeepScroll(); break;
     }
     case 'rmset': s.entries[ei].sets.splice(Number(t.dataset.si), 1); save(); rerenderKeepScroll(); break;
