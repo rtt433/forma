@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.15';
+const APP_VERSION = '1.16';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -789,7 +789,8 @@ function viewToday() {
         <div class="meta" data-act="openex" data-id="${e.id}">${tag}<span class="muted">${hist(e.id).length ? `Last: ${esc(fmtEntry(hist(e.id)[0].e, e.metric))}` : esc(e.pattern || '')} ›</span></div>
         ${it.reason && remindersOn() ? `<div class="reason">${esc(it.reason)}</div>` : ''}</div>
         <div class="mv"><button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="-1" aria-label="Move up">↑</button>
-        <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div></div>`;
+        <button class="ibtn" data-act="pmv" data-bi="${bi}" data-ii="${ii}" data-d="1" aria-label="Move down">↓</button></div>
+        <button class="ibtn" data-act="prm" data-bi="${bi}" data-ii="${ii}" aria-label="Remove from workout">✕</button></div>`;
     });
     h += `</div>`;
   });
@@ -908,7 +909,6 @@ function viewSession(id) {
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Interval</button>
-        <button class="link small" data-act="ratetoggle" data-ei="${ei}">${ex.rateOn ? 'Hide speed' : '⚡ Add speed / rate'}</button>
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     } else {
       const noW = (ex.metric === 'rounds' && !ex.weighted) || ex.metric === 'min';
@@ -926,7 +926,6 @@ function viewSession(id) {
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
-        <button class="link small" data-act="ratetoggle" data-ei="${ei}">${ex.rateOn ? 'Hide speed' : '⚡ Speed / rate'}</button>
         ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     }
@@ -1272,6 +1271,7 @@ document.addEventListener('click', async (ev) => {
     case 'openex': go('#/exercise/' + t.dataset.id); break;
     case 'dueadd': addToPlan(t.dataset.id); rerenderKeepScroll(); toast("Added to today's workout"); break;
     case 'recentmore': recentShowAll = !recentShowAll; rerenderKeepScroll(); break;
+    case 'prm': removePlanItem(Number(t.dataset.bi), Number(t.dataset.ii)); rerenderKeepScroll(); toast('Removed'); break;
     case 'pmv': moveItem(Number(t.dataset.bi), Number(t.dataset.ii), Number(t.dataset.d)); rerenderKeepScroll(); break;
     case 'addplan': openPicker((id) => { addToPlan(id); rerenderKeepScroll(); }, { type: db.plan.type, exclude: planIds(db.plan) }); break;
     case 'freestyle': {
