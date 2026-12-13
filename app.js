@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.16';
+const APP_VERSION = '1.17';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -884,7 +884,7 @@ function viewSession(id) {
     if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h"><span>Group ${g.label} · ${g.end - g.start + 1} exercises</span>
       <button class="link small" data-act="gdone" data-ei="${ei}">✓ Done</button></div>`;
     const pos = inGroup && g.label !== 'Warm-up' ? `<span class="badge accent">${g.label}${ei - g.start + 1}</span> ` : '';
-    h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${pos}<b>${esc(ex.name)}</b>
+    h += `<div class="ex${en.finisher ? ' fin' : ''}"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${pos}${en.finisher ? '<span class="badge">Finisher</span> ' : ''}<b>${esc(ex.name)}</b>
       <div class="last">${last ? `Last: ${esc(fmtEntry(last.e, ex.metric))}` : ''}${last && ex.note ? '<br>' : ''}${ex.note ? esc(ex.note) : ''}</div></div>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
@@ -926,6 +926,7 @@ function viewSession(id) {
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
       h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
+        ${s.inProgress && !en.finisher ? `<button class="link small" data-act="finisher" data-ei="${ei}">＋ Finisher</button>` : ''}
         ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     }
@@ -1155,7 +1156,7 @@ function viewSettings() {
 /* ---------------- exercise picker sheet ---------------- */
 let pickCb = null, pickQ = '', pickCat = 'all', pickCtx = null;
 const PICK_CATS = [['suggested', 'Suggested'], ['primary', 'Primary'], ['auxiliary', 'Auxiliary'], ['skill', 'Skill'],
-  ['core', 'Core'], ['cardio', 'Cardio'], ['mobility', 'Warm-up & stretching'], ['all', 'All']];
+  ['core', 'Core'], ['cardio', 'Cardio'], ['mobility', 'Warm-up & stretching'], ['all', 'All'], ['similar', 'Similar']];
 /* ctx (optional): { type: day type, exclude: [exercise ids already chosen] } */
 function openPicker(cb, ctx) { pickCb = cb; pickQ = ''; pickCtx = ctx || null; pickCat = (ctx && ctx.cat) || (ctx && ctx.type ? 'suggested' : 'all'); renderPicker(); }
 function closePicker() { const el = document.getElementById('sheet'); el.hidden = true; el.innerHTML = ''; pickCb = null; }
@@ -1166,6 +1167,15 @@ function pickerList() {
   if (q) return list.filter((e) => e.name.toLowerCase().includes(q) || (e.pl || '').toLowerCase().includes(q))
     .sort((a, b) => a.name.localeCompare(b.name));
   const score = (e) => (type ? rotationScore(e.id, ref, type) : 0);
+  if (pickCat === 'similar' && pickCtx && pickCtx.similarTo) {
+    // finishers: same movement pattern first, then the same side (knee/hip, push/pull), same body region only
+    const b = getEx(pickCtx.similarTo);
+    // lighter work first (primaries last); the finisher he used last time with this exercise goes on top
+    const sim = (e) => (e.pattern && e.pattern === b.pattern ? 2 : 0) + (sideOf(e) !== 'other' && sideOf(e) === sideOf(b) ? 1 : 0)
+      + (e.role !== 'primary' ? 1 : 0) + ((b.finishers || []).includes(e.id) ? 10 - b.finishers.indexOf(e.id) : 0);
+    return list.filter((e) => e.id !== b.id && e.region === b.region && e.role !== 'warmup' && !isWarmCat(e) && sim(e) > 0)
+      .sort((x, y) => sim(y) - sim(x) || score(y) - score(x) || x.name.localeCompare(y.name));
+  }
   if (pickCat === 'suggested' && type) {
     const plan = { type, focus: 'both', avoid: [], skip: [...excl], blocks: [] };
     const kinds = type === 'cardio' ? ['conditioning', 'coremob'] : type === 'light' ? ['mobility', 'core'] : ['primary', 'skill', 'pairaux', 'aux', 'core'];
@@ -1189,7 +1199,8 @@ function pickerList() {
 function renderPicker(keepFocus) {
   const el = document.getElementById('sheet');
   const list = pickerList();
-  const cats = PICK_CATS.filter(([k]) => k !== 'suggested' || (pickCtx && pickCtx.type));
+  const cats = PICK_CATS.filter(([k]) => (k !== 'suggested' || (pickCtx && pickCtx.type)) && (k !== 'similar' || (pickCtx && pickCtx.similarTo)));
+  if (pickCtx && pickCtx.similarTo) cats.unshift(cats.pop()); // Similar first when picking a finisher
   const body = `${pickQ ? '' : `<div class="chips">${cats.map(([k, l]) => `<button class="chip ${pickCat === k ? 'on' : ''}" data-act="pcat" data-c="${k}">${l}</button>`).join('')}</div>`}
     <div class="list">${list.slice(0, 150).map((e) => `<div class="row tap" data-pick="${e.id}"><div class="grow"><div class="name">${esc(e.name)}${dueBadge(e.id)}</div>
     <div class="meta">${LABEL[e.role] || e.role} · ${esc(e.pattern || LABEL[e.region])}</div></div></div>`).join('') || '<div class="row muted">Nothing here.</div>'}</div>
@@ -1358,6 +1369,15 @@ document.addEventListener('click', async (ev) => {
       save(); rerenderKeepScroll(); break;
     }
     case 'link': { const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end); s.entries[ei].link = !(ei > g.start); save(); rerenderKeepScroll(); break; }
+    case 'finisher': {
+      const base = s.entries[ei];
+      openPicker((id) => {
+        s.entries.splice(ei + 1, 0, { exId: id, sets: [], note: '', link: true, finisher: true, ...(base.block ? { block: base.block } : {}) });
+        const bx = getEx(base.exId); bx.finishers = [id].concat((bx.finishers || []).filter((x) => x !== id)).slice(0, 3);
+        save(); rerenderKeepScroll(); toast(`${getEx(id).name} added as a finisher`);
+      }, { type: s.type, exclude: s.entries.map((e) => e.exId), similarTo: base.exId, cat: 'similar' });
+      break;
+    }
     case 'addentry': openPicker((id) => { s.entries.push({ exId: id, sets: [], note: '' }); save(); rerenderKeepScroll(); }, { type: s.type, exclude: s.entries.map((e) => e.exId) }); break;
     case 'warmdone': s.entries.forEach((en) => { if (isWarmEntry(en)) { en.warmChecks = Array(warmSetsOf(en)).fill(true); en.done = true; } }); save(); rerenderKeepScroll(); toast('Warm-up done'); break;
     case 'wsetadd': case 'wsetrm': {
