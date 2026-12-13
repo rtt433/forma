@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.17';
+const APP_VERSION = '1.18';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -477,6 +477,29 @@ function newSession(type, list) {
   db.sessions.push(s); save(); return s;
 }
 /* Groups in a workout: an entry with link=true belongs with the one above it. */
+/* The finisher's sets, drawn inside the card of the exercise it finishes; set numbers carry on from it. */
+function finisherHTML(s, fi, startN) {
+  const en = s.entries[fi]; const ex = getEx(en.exId);
+  const noW = (ex.metric === 'rounds' && !ex.weighted) || ex.metric === 'min' || ex.metric === 'intervals' || ex.metric === 'done';
+  const rl = ex.metric === 'sec' ? 'sec' : ex.metric === 'min' ? 'min' : ex.metric === 'rounds' ? 'rounds' : 'reps';
+  const last = hist(en.exId).find((x) => x.sid !== s.id);
+  let h = `<div class="finh"><span><span class="badge">Finisher</span> <b>${esc(ex.name)}</b>${last ? ` <span class="muted small">Last: ${esc(fmtEntry(last.e, ex.metric))}</span>` : ''}</span>
+    <button class="ibtn" data-act="rmentry" data-ei="${fi}" aria-label="Remove finisher">✕</button></div><div class="sets">`;
+  en.sets.forEach((st, si) => {
+    h += `<div class="set ${noW ? 'noweight' : ''}"><span class="n">${startN + si + 1}</span>
+      ${noW ? '' : `<input inputmode="decimal" data-ei="${fi}" data-si="${si}" data-f="w" value="${st.w ?? ''}" placeholder="BW">
+      <button class="unit" data-act="unit" data-ei="${fi}" data-si="${si}" style="${st.w == null || st.w === '' || Number(st.w) === 0 ? 'visibility:hidden' : ''}">${st.u || db.settings.unit}</button>`}
+      <input inputmode="decimal" data-ei="${fi}" data-si="${si}" data-f="r" value="${st.r ?? ''}" placeholder="${rl}">
+      <button class="ibtn" data-act="rmset" data-ei="${fi}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
+  });
+  return h + `</div>`;
+}
+/* A finisher is a different exercise done as the last set(s) of the exercise right before it.
+   It is stored as its own entry (so it keeps its own history) but shown inside that exercise's card. */
+const isFin = (s, i) => { const en = s.entries[i]; const p = s.entries[i - 1];
+  return !!(en && en.finisher && p && !p.finisher && !isWarmEntry(p)); };
+const finIdx = (s, i) => (isFin(s, i + 1) ? i + 1 : -1);
+const realCount = (s, g) => { let n = 0; for (let i = g.start; i <= g.end; i++) if (!isFin(s, i)) n++; return n; };
 function sessionGroups(s) {
   const groups = []; let letter = 0;
   const linked = (en, i) => {
@@ -490,7 +513,7 @@ function sessionGroups(s) {
   };
   s.entries.forEach((en, i) => { if (linked(en, i)) groups[groups.length - 1].end = i; else groups.push({ start: i, end: i }); });
   groups.forEach((g) => {
-    const size = g.end - g.start + 1; if (size < 2) return;
+    const size = realCount(s, g); if (size < 2) return;
     const allWarm = s.entries.slice(g.start, g.end + 1).every((en) => getEx(en.exId).role === 'warmup');
     g.label = allWarm ? 'Warm-up' : String.fromCharCode(65 + letter++);
   });
@@ -870,21 +893,25 @@ function viewSession(id) {
   s.entries.forEach((en, ei) => {
     if (isWarmEntry(en)) return; // shown in the warm-up checklist above
     const ex = getEx(en.exId); const last = hist(en.exId).find((x) => x.sid !== s.id);
-    const g = gOf[ei]; const inGroup = g.end > g.start;
+    const g = gOf[ei]; const inGroup = realCount(s, g) > 1;
     const members = s.entries.slice(g.start, g.end + 1);
+    if (isFin(s, ei)) { if (inGroup && ei === g.end && !members.every((m) => m.collapsed)) h += `</div>`; return; } // drawn inside the card above
     // finished group (or single exercise): show a compact summary; tap to open again
     if (members.every((m) => m.collapsed)) {
       if (ei !== g.start) return;
       const title = inGroup ? `Group ${g.label}` : esc(ex.name);
       h += `<div class="done-card" data-act="gopen" data-ei="${g.start}"><div class="done-h"><span>✓ ${title}</span><span class="link small">Open ›</span></div>
-        ${members.map((m) => { const me = getEx(m.exId); const sum = fmtEntry(m, me.metric);
-          return `<div class="done-line">${inGroup ? `<b>${esc(me.name)}</b> ` : ''}<span class="muted">${esc(sum || 'not logged')}</span></div>`; }).join('')}</div>`;
+        ${members.map((m, k) => { if (isFin(s, g.start + k)) return ''; const me = getEx(m.exId); const sum = fmtEntry(m, me.metric);
+          const fi = finIdx(s, g.start + k); const fm = fi >= 0 ? s.entries[fi] : null; const fsum = fm ? fmtEntry(fm, getEx(fm.exId).metric) : '';
+          return `<div class="done-line">${inGroup ? `<b>${esc(me.name)}</b> ` : ''}<span class="muted">${esc(sum || 'not logged')}${fm ? ` + ${esc(getEx(fm.exId).name)} ${esc(fsum || '')}` : ''}</span></div>`; }).join('')}</div>`;
       return;
     }
-    if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h"><span>Group ${g.label} · ${g.end - g.start + 1} exercises</span>
+    if (inGroup && ei === g.start) h += `<div class="grp"><div class="grp-h"><span>Group ${g.label} · ${realCount(s, g)} exercises</span>
       <button class="link small" data-act="gdone" data-ei="${ei}">✓ Done</button></div>`;
-    const pos = inGroup && g.label !== 'Warm-up' ? `<span class="badge accent">${g.label}${ei - g.start + 1}</span> ` : '';
-    h += `<div class="ex${en.finisher ? ' fin' : ''}"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${pos}${en.finisher ? '<span class="badge">Finisher</span> ' : ''}<b>${esc(ex.name)}</b>
+    let posN = 0; for (let k = g.start; k <= ei; k++) if (!isFin(s, k)) posN++;
+    const pos = inGroup && g.label !== 'Warm-up' ? `<span class="badge accent">${g.label}${posN}</span> ` : '';
+    const fi = finIdx(s, ei);
+    h += `<div class="ex"><div class="ex-h"><div class="t" data-act="openex" data-id="${ex.id}">${pos}<b>${esc(ex.name)}</b>
       <div class="last">${last ? `Last: ${esc(fmtEntry(last.e, ex.metric))}` : ''}${last && ex.note ? '<br>' : ''}${ex.note ? esc(ex.note) : ''}</div></div>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
@@ -925,8 +952,11 @@ function viewSession(id) {
           ${ex.rateOn ? `<input inputmode="decimal" data-ei="${ei}" data-si="${si}" data-f="v" value="${st.v ?? ''}" placeholder="${esc(rateUnitOf(ex) || 'rate')}">` : ''}
           <button class="ibtn" data-act="rmset" data-ei="${ei}" data-si="${si}" aria-label="Delete set">✕</button></div>`;
       });
-      h += `</div><div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
-        ${s.inProgress && !en.finisher ? `<button class="link small" data-act="finisher" data-ei="${ei}">＋ Finisher</button>` : ''}
+      h += `</div>`;
+      if (fi >= 0) h += finisherHTML(s, fi, en.sets.length);
+      h += `<div class="ex-f"><button class="link" data-act="addset" data-ei="${ei}">＋ Set</button>
+        ${fi >= 0 ? `<button class="link small" data-act="addset" data-ei="${fi}">＋ ${esc(getEx(s.entries[fi].exId).name)} set</button>`
+          : s.inProgress ? `<button class="link small" data-act="finisher" data-ei="${ei}">＋ Finisher</button>` : ''}
         ${!en.sets.length && last && (last.e.sets || []).length ? `<button class="link" data-act="copylast" data-ei="${ei}">Copy last time</button>` : ''}
         ${!inGroup ? `<button class="link" style="margin-left:auto" data-act="gdone" data-ei="${ei}">✓ Done</button>` : ''}</div>`;
     }
@@ -1346,13 +1376,19 @@ document.addEventListener('click', async (ev) => {
     case 'rmset': s.entries[ei].sets.splice(Number(t.dataset.si), 1); save(); rerenderKeepScroll(); break;
     case 'unit': { const st = s.entries[ei].sets[Number(t.dataset.si)]; st.u = (st.u || db.settings.unit) === 'kg' ? 'lb' : 'kg'; save(); t.textContent = st.u; break; }
     case 'mv': {
-      const d = Number(t.dataset.d); const j = ei + d; if (j < 0 || j >= s.entries.length) return;
+      const moving = s.entries[ei];
+      const fin = finIdx(s, ei) >= 0 ? s.entries.splice(ei + 1, 1)[0] : null;
+      const putBack = () => { if (fin) { fin.link = true; s.entries.splice(s.entries.indexOf(moving) + 1, 0, fin); } };
+      const d = Number(t.dataset.d); let j = ei + d;
+      if (d > 0 && isFin(s, j + 1)) j++; // hop over the next exercise's finisher too
+      if (d < 0 && isFin(s, j)) j--;
+      if (j < 0 || j >= s.entries.length) { putBack(); return; }
       const x = s.entries[ei]; const wasLinked = x.link;
       // moving within its own group keeps it in the group; otherwise it leaves the group
       const gs = sessionGroups(s); const g = gs.find((gr) => ei >= gr.start && ei <= gr.end);
       if (j >= g.start && j <= g.end) {
         s.entries.forEach((en, k) => { const gg = gs.find((gr) => k >= gr.start && k <= gr.end); en.link = k > gg.start; });
-        const other = s.entries[j]; [x.link, other.link] = [other.link, x.link];
+        const other = d > 0 ? s.entries[ei + 1] : s.entries[j]; [x.link, other.link] = [other.link, x.link];
         s.entries.splice(ei, 1); s.entries.splice(j, 0, x);
       } else {
         // leaving its group: hop over the whole neighbouring group instead of landing inside it
@@ -1360,9 +1396,15 @@ document.addEventListener('click', async (ev) => {
         const at = d < 0 ? tg.start : tg.end;
         detachEntry(s, ei); s.entries.splice(ei, 1); s.entries.splice(at, 0, x);
       }
-      save(); rerenderKeepScroll(); break;
+      putBack(); save(); rerenderKeepScroll(); break;
     }
-    case 'rmentry': if (entryHasData(s.entries[ei]) && !confirm('Remove this exercise and its sets?')) return; detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    case 'rmentry': {
+      if (isFin(s, ei)) { s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break; } // just the finisher
+      const fi = finIdx(s, ei);
+      if ((entryHasData(s.entries[ei]) || (fi >= 0 && entryHasData(s.entries[fi]))) && !confirm('Remove this exercise and its sets?')) return;
+      if (fi >= 0) s.entries.splice(fi, 1);
+      detachEntry(s, ei); s.entries.splice(ei, 1); save(); rerenderKeepScroll(); break;
+    }
     case 'gdone': case 'gopen': {
       const g = sessionGroups(s).find((gr) => ei >= gr.start && ei <= gr.end);
       for (let i = g.start; i <= g.end; i++) s.entries[i].collapsed = a === 'gdone';
@@ -1372,7 +1414,8 @@ document.addEventListener('click', async (ev) => {
     case 'finisher': {
       const base = s.entries[ei];
       openPicker((id) => {
-        s.entries.splice(ei + 1, 0, { exId: id, sets: [], note: '', link: true, finisher: true, ...(base.block ? { block: base.block } : {}) });
+        const fl = lastSetsFor(id, s.id).filter((x) => !x.done && !hasIv(x)).slice(-1)[0] || {};
+        s.entries.splice(ei + 1, 0, { exId: id, sets: [{ w: fl.w ?? null, u: fl.u || defaultUnit(id), r: fl.r ?? null }], note: '', link: true, finisher: true, ...(base.block ? { block: base.block } : {}) });
         const bx = getEx(base.exId); bx.finishers = [id].concat((bx.finishers || []).filter((x) => x !== id)).slice(0, 3);
         save(); rerenderKeepScroll(); toast(`${getEx(id).name} added as a finisher`);
       }, { type: s.type, exclude: s.entries.map((e) => e.exId), similarTo: base.exId, cat: 'similar' });
