@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.18';
+const APP_VERSION = '1.19';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -984,7 +984,10 @@ function viewHistory() {
   ss.forEach((s) => {
     const m = fmtDate(s.date, { month: 'long', year: 'numeric' });
     if (m !== month) { if (month) h += `</div>`; month = m; h += `<h3>${m}</h3><div class="list">`; }
-    const names = s.entries.map((e) => getEx(e.exId)).filter((e) => e.role !== 'warmup').map((e) => e.name);
+    // only the work itself: no warm-ups or stretches (a day of only mobility still lists what was done)
+    const work = s.entries.filter((en) => !isWarmEntry(en)).map((en) => getEx(en.exId));
+    const lifts = work.filter((e) => !isWarmCat(e));
+    const names = (lifts.length ? lifts : work).map((e) => e.name);
     h += `<a class="row tap" href="#/session/${s.id}"><div class="grow"><div class="name">${fmtDate(s.date)} · ${LABEL[s.type] || s.type}
       ${s.inProgress ? '<span class="badge accent">In progress</span>' : ''}${s.estimated ? ' <span class="badge">est.</span>' : ''}</div>
       <div class="meta">${esc(names.slice(0, 5).join(', '))}${names.length > 5 ? '…' : ''}</div></div><span class="chev">›</span></a>`;
