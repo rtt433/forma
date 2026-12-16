@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.19';
+const APP_VERSION = '1.20';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -1115,12 +1115,14 @@ function viewEdit(id) {
     <div class="field"><label>Role</label><select name="role">${opt(ROLES, e.role, (x) => LABEL[x])}</select></div>
     <div class="field"><label>Movement pattern</label><textarea name="pattern" class="autogrow oneline" rows="1" autocomplete="off" autocorrect="on">${esc(e.pattern)}</textarea>
       <div class="chips" style="margin-top:6px">${patterns.map((p) => `<button type="button" class="chip small" data-act="pickpattern" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
-    <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="rateOn" ${e.rateOn ? 'checked' : ''}> Track speed / rate</label>
-      <input name="rateUnit" value="${esc(e.rateUnit || '')}" placeholder="Unit, e.g. km/h, mph, rpm, W" autocomplete="off"></div>
+    <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="rateOn" ${e.rateOn ? 'checked' : ''} onchange="document.getElementById('rateunit').hidden = !this.checked"> Track speed / rate</label>
+      <div id="rateunit" ${e.rateOn ? '' : 'hidden'}><input name="rateUnit" value="${esc(e.rateUnit || '')}" placeholder="Unit, e.g. km/h, mph, rpm, W" autocomplete="off"></div></div>
     <div class="field"><label>Measured in</label><select name="metric">${opt(Object.keys(METRICS), e.metric, (x) => METRICS[x])}</select></div>
   </div><div class="list">
     <div class="field"><label>Remind me if not done in (days) — leave blank for no reminder</label><input name="remindDays" inputmode="numeric" value="${e.remindDays || ''}"></div>
-    <div class="field"><label>Always include as a warm-up on</label>${boxes('warmupFor', e.warmupFor || [])}</div>
+    <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="isWarm" ${(e.warmupFor || []).length ? 'checked' : ''}
+        onchange="document.getElementById('warmdays').hidden = !this.checked"> Use as a warm-up</label>
+      <div id="warmdays" ${(e.warmupFor || []).length ? '' : 'hidden'}><label>Show in the warm-up on</label>${boxes('warmupFor', e.warmupFor || [])}</div></div>
     <div class="field"><label>Can be suggested on</label>${boxes('dayTypes', e.dayTypes || [])}</div>
     <div class="field"><label>Notes / cues</label><textarea name="note" class="autogrow" rows="2" autocomplete="off">${esc(e.note)}</textarea></div>
     <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="active" ${e.active !== false ? 'checked' : ''}> Active (uncheck to archive)</label>
@@ -1577,7 +1579,7 @@ document.addEventListener('submit', (ev) => {
   const ex = isNew ? { id: f.get('name').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + uid().slice(-4) } : exMap()[id];
   Object.assign(ex, {
     name: oneLine(f.get('name')), pl: oneLine(f.get('pl')), region: f.get('region'), role: f.get('role'), pattern: oneLine(f.get('pattern')),
-    metric: f.get('metric'), rateOn: f.get('rateOn') === 'on', rateUnit: oneLine(f.get('rateUnit')), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.getAll('warmupFor'),
+    metric: f.get('metric'), rateOn: f.get('rateOn') === 'on', rateUnit: oneLine(f.get('rateUnit')), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.get('isWarm') === 'on' ? f.getAll('warmupFor') : [],
     dayTypes: f.getAll('dayTypes'), note: f.get('note').trim(), active: f.get('active') === 'on', reviewed: f.get('reviewed') === 'on',
     tags: f.get('cali') === 'on' ? ['calisthenics'] : []
   });
