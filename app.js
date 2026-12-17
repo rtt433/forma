@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.21';
+const APP_VERSION = '1.22';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -984,10 +984,11 @@ function viewSession(id) {
   });
   if (s.inProgress) {
     const nx = nextSuggestions(s);
-    h += `<h3>＋ Add an exercise</h3><div class="sub" style="margin:0 4px 6px">Suggestions for what's next, or search the full list.</div><div class="list">${nx.map((x) => `<div class="row tap" data-act="addnext" data-id="${x.exId}">
+    h += `<h3>＋ Add an exercise</h3><div class="sub" style="margin:0 4px 6px">Search the full list, or pick a suggestion.</div><div class="list">
+      <div class="row tap" data-act="addentry"><div class="grow name" style="color:var(--blue)">🔍 Search all exercises…</div><span class="chev">›</span></div>
+      ${nx.map((x) => `<div class="row tap" data-act="addnext" data-id="${x.exId}">
       <div class="grow"><div class="name">${esc(getEx(x.exId).name)}</div><div class="meta">${esc(x.why)}</div></div>
-      <span class="badge accent">＋ Add</span></div>`).join('')}
-      <div class="row tap" data-act="addentry"><div class="grow name" style="color:var(--blue)">🔍 Search all exercises…</div><span class="chev">›</span></div></div>`;
+      <span class="badge accent">＋ Add</span></div>`).join('')}</div>`;
   } else h += `<button class="link" data-act="addentry">＋ Add exercise</button>`;
   if (s.inProgress) h += `<button class="btn" data-act="finish">Finish workout</button>`;
   h += `<button class="btn danger" data-act="delsession">Delete workout</button>`;
