@@ -3,7 +3,7 @@
 
 const KEY = 'forma.v1';
 let _idx = null, _ex = null; // caches (see indexes)
-const APP_VERSION = '1.20';
+const APP_VERSION = '1.21';
 const DAY_TYPES = ['upper', 'lower', 'cali', 'full', 'cardio', 'light'];
 const SEG_LABEL = { upper: 'Upper', lower: 'Lower', cali: 'Cali', full: 'Full', cardio: 'Cardio', light: 'Light' };
 const REGIONS = ['upper', 'lower', 'core', 'cardio', 'mobility'];
@@ -83,6 +83,14 @@ function migrate(d) {
     const run = d.goals.find((g) => g.id === 'g_run'); if (run && !run.exIds.includes('norwegian_4x4')) run.exIds.push('norwegian_4x4');
     const gh = new Set(d.goals.map((g) => g.id));
     S.goals.forEach((g) => { if (!gh.has(g.id)) d.goals.push(clone(g)); });
+  }
+  if (from < 9) {
+    // Norwegian 4x4: choose running / assault bike / row / bike each time; past ones were runs
+    const n4 = d.exercises.find((x) => x.id === 'norwegian_4x4');
+    if (n4 && !(n4.kinds || []).length) n4.kinds = ['Running', 'Assault bike', 'Row', 'Bike'];
+    if (n4 && n4.name === 'Norwegian 4x4 (run)') n4.name = 'Norwegian 4x4';
+    if (n4 && n4.note === 'Counts toward the running goal.') n4.note = '';
+    d.sessions.forEach((ss) => (ss.entries || []).forEach((en) => { if (en.exId === 'norwegian_4x4' && !en.kind) en.kind = 'Running'; }));
   }
   if (from < 8) {
     const n4 = d.exercises.find((x) => x.id === 'norwegian_4x4'); if (n4) { n4.rateOn = true; n4.rateUnit = n4.rateUnit || 'km/h'; }
@@ -230,7 +238,7 @@ function fmtEntry(e, metric) {
   const flush = () => { if (prev != null) parts.push(count > 1 ? `${prev} (×${count})` : prev); };
   sets.forEach((s) => { const f = fmtSet(s, metric); if (f === prev) count++; else { flush(); prev = f; count = 1; } });
   flush();
-  return parts.join(', ');
+  return (e.kind ? `${e.kind} · ` : '') + parts.join(', ');
 }
 function topWeight(e) {
   let best = null;
@@ -549,6 +557,15 @@ function defaultUnit(exId) {
   const h = hist(exId);
   for (const x of h) for (const s of x.e.sets || []) if (s.u && Number(s.w) > 0) return s.u;
   return db.settings.unit;
+}
+// optional "type" per exercise (e.g. Norwegian 4x4: running / assault bike / row / bike)
+function kindHTML(s, ei, en, ex) {
+  if (!en.kind) { const l = hist(en.exId).find((x) => x.sid !== s.id && x.e.kind && ex.kinds.includes(x.e.kind)); en.kind = l ? l.e.kind : ex.kinds[0]; }
+  const opts = [...new Set([...ex.kinds, en.kind])];
+  if (en.kindAdd) return `<div class="kindrow"><input id="kindnew" placeholder="New type, e.g. Ski erg" autocomplete="off" autocorrect="on">
+    <button class="link" data-act="kindadd" data-ei="${ei}">Add</button><button class="ibtn" data-act="kindcancel" data-ei="${ei}" aria-label="Cancel">✕</button></div>`;
+  return `<div class="kindrow"><select data-sel="kind" data-ei="${ei}" aria-label="Type">${opts.map((k) => `<option value="${esc(k)}" ${k === en.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+    <option value="__add">＋ Add a type…</option></select></div>`;
 }
 function lastSetsFor(exId, sid) { const h = hist(exId).filter((x) => x.sid !== sid); return h.length ? h[0].e.sets || [] : []; }
 
@@ -916,6 +933,7 @@ function viewSession(id) {
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="-1" aria-label="Move up">↑</button>
       <button class="ibtn" data-act="mv" data-ei="${ei}" data-d="1" aria-label="Move down">↓</button>
       <button class="ibtn" data-act="rmentry" data-ei="${ei}" aria-label="Remove">✕</button></div>`;
+    if ((ex.kinds || []).length) h += kindHTML(s, ei, en, ex);
     if (ex.metric === 'done') {
       const done = (en.sets[0] || {}).done;
       h += `<div class="ex-f"><label class="check"><input type="checkbox" data-act="done" data-ei="${ei}" ${done ? 'checked' : ''}> Done</label>
@@ -985,9 +1003,9 @@ function viewHistory() {
     const m = fmtDate(s.date, { month: 'long', year: 'numeric' });
     if (m !== month) { if (month) h += `</div>`; month = m; h += `<h3>${m}</h3><div class="list">`; }
     // only the work itself: no warm-ups or stretches (a day of only mobility still lists what was done)
-    const work = s.entries.filter((en) => !isWarmEntry(en)).map((en) => getEx(en.exId));
-    const lifts = work.filter((e) => !isWarmCat(e));
-    const names = (lifts.length ? lifts : work).map((e) => e.name);
+    const work = s.entries.filter((en) => !isWarmEntry(en));
+    const lifts = work.filter((en) => !isWarmCat(getEx(en.exId)));
+    const names = (lifts.length ? lifts : work).map((en) => getEx(en.exId).name + (en.kind ? ` (${en.kind})` : ''));
     h += `<a class="row tap" href="#/session/${s.id}"><div class="grow"><div class="name">${fmtDate(s.date)} · ${LABEL[s.type] || s.type}
       ${s.inProgress ? '<span class="badge accent">In progress</span>' : ''}${s.estimated ? ' <span class="badge">est.</span>' : ''}</div>
       <div class="meta">${esc(names.slice(0, 5).join(', '))}${names.length > 5 ? '…' : ''}</div></div><span class="chev">›</span></a>`;
@@ -1117,6 +1135,8 @@ function viewEdit(id) {
       <div class="chips" style="margin-top:6px">${patterns.map((p) => `<button type="button" class="chip small" data-act="pickpattern" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
     <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="rateOn" ${e.rateOn ? 'checked' : ''} onchange="document.getElementById('rateunit').hidden = !this.checked"> Track speed / rate</label>
       <div id="rateunit" ${e.rateOn ? '' : 'hidden'}><input name="rateUnit" value="${esc(e.rateUnit || '')}" placeholder="Unit, e.g. km/h, mph, rpm, W" autocomplete="off"></div></div>
+    <div class="field"><label class="check" style="color:var(--text)"><input type="checkbox" name="kindOn" ${(e.kinds || []).length ? 'checked' : ''} onchange="document.getElementById('kinds').hidden = !this.checked"> Choose a type each time</label>
+      <div id="kinds" ${(e.kinds || []).length ? '' : 'hidden'}><textarea name="kinds" class="autogrow" rows="2" placeholder="One per line, e.g. Running, Assault bike, Row" autocomplete="off" autocorrect="on">${esc((e.kinds || []).join('\n'))}</textarea></div></div>
     <div class="field"><label>Measured in</label><select name="metric">${opt(Object.keys(METRICS), e.metric, (x) => METRICS[x])}</select></div>
   </div><div class="list">
     <div class="field"><label>Remind me if not done in (days) — leave blank for no reminder</label><input name="remindDays" inputmode="numeric" value="${e.remindDays || ''}"></div>
@@ -1372,6 +1392,12 @@ document.addEventListener('click', async (ev) => {
       if (ex.rateOn && !ex.rateUnit) ex.rateUnit = rateUnitOf(ex);
       save(); rerenderKeepScroll(); if (ex.rateOn) toast(`Speed column on for ${ex.name}${ex.rateUnit ? ` (${ex.rateUnit})` : ''}. Change the unit in Edit.`); break;
     }
+    case 'kindadd': {
+      const en = s.entries[ei]; const ex = getEx(en.exId); const v = oneLine((document.getElementById('kindnew') || {}).value || '');
+      delete en.kindAdd; if (v) { if (!ex.kinds.includes(v)) ex.kinds.push(v); en.kind = v; }
+      save(); rerenderKeepScroll(); break;
+    }
+    case 'kindcancel': { delete s.entries[ei].kindAdd; rerenderKeepScroll(); break; }
     case 'ivunit': {
       const en = s.entries[ei]; const k = t.dataset.k; const ex = getEx(en.exId);
       const cur = en[k] || ((en.sets[0] || {})[k]) || ((ex.intervalUnits || {})[k === 'wu' ? 'work' : 'rest']) || 's';
@@ -1558,6 +1584,11 @@ document.addEventListener('change', (ev) => {
     if (t.value === '__more') { openPicker((id) => { setPlanItem(bi, ii, id); rerenderKeepScroll(); }, { type: db.plan.type, exclude: planIds(db.plan) }); rerenderKeepScroll(); return; }
     setPlanItem(bi, ii, t.value); rerenderKeepScroll(); return;
   }
+  if (t.dataset.sel === 'kind' && s) {
+    const en = s.entries[Number(t.dataset.ei)];
+    if (t.value === '__add') { en.kindAdd = true; rerenderKeepScroll(); setTimeout(() => { const i = document.getElementById('kindnew'); if (i) i.focus(); }, 50); return; }
+    en.kind = t.value; save(); rerenderKeepScroll(); return;
+  }
   if (t.dataset.act === 'done' && s) { s.entries[Number(t.dataset.ei)].sets = t.checked ? [{ done: true }] : []; save(); rerenderKeepScroll(); return; }
   if (t.dataset.act === 'wset' && s) {
     const en = s.entries[Number(t.dataset.ei)]; const n = warmSetsOf(en);
@@ -1579,7 +1610,8 @@ document.addEventListener('submit', (ev) => {
   const ex = isNew ? { id: f.get('name').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + uid().slice(-4) } : exMap()[id];
   Object.assign(ex, {
     name: oneLine(f.get('name')), pl: oneLine(f.get('pl')), region: f.get('region'), role: f.get('role'), pattern: oneLine(f.get('pattern')),
-    metric: f.get('metric'), rateOn: f.get('rateOn') === 'on', rateUnit: oneLine(f.get('rateUnit')), remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.get('isWarm') === 'on' ? f.getAll('warmupFor') : [],
+    metric: f.get('metric'), rateOn: f.get('rateOn') === 'on', rateUnit: oneLine(f.get('rateUnit')),
+    kinds: f.get('kindOn') === 'on' ? [...new Set(String(f.get('kinds') || '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean))] : [], remindDays: parseInt(f.get('remindDays'), 10) || null, warmupFor: f.get('isWarm') === 'on' ? f.getAll('warmupFor') : [],
     dayTypes: f.getAll('dayTypes'), note: f.get('note').trim(), active: f.get('active') === 'on', reviewed: f.get('reviewed') === 'on',
     tags: f.get('cali') === 'on' ? ['calisthenics'] : []
   });

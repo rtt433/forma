@@ -186,3 +186,6 @@ textarea.autogrow { resize: none; overflow: hidden; line-height: 1.35; min-heigh
 /* finisher: a different exercise as the last set(s), inside the card it finishes */
 .finh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line, rgba(128,128,128,.35)); }
 .finh .small { font-size: 13px; }
+
+.kindrow { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; }
+.kindrow select, .kindrow input { flex: 1; min-width: 0; }
